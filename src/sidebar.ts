@@ -4,9 +4,13 @@
  * a request row's method is a coloured prefix on its own row text, as in
  * Bruno; a right-click on a request row opens a quadraui `context_menu`
  * overlay with Open (wired) plus Rename/Clone/Delete (disabled, pending a
- * real rename/clone/delete flow). This module owns no state of its own --
- * it reads the `SidebarState` slice `src/app.ts` holds and reports back
- * through the callbacks on `SidebarViewOptions`.
+ * real rename/clone/delete flow). Enter or a left-click on a request row
+ * opens it -- the click goes through `Tree`'s own `onClick`, Enter through
+ * `createApp`'s `onEvent` escape hatch reading {@link readTreeRowActivated}
+ * (see that function's doc for why Enter can't go through `onActivate`
+ * instead). This module owns no state of its own -- it reads the
+ * `SidebarState` slice `src/app.ts` holds and reports back through the
+ * callbacks on `SidebarViewOptions`.
  */
 import { Column, Form, TextInputField, Tree } from "@quadraui/node/app";
 import type { Node } from "@quadraui/node/app";
@@ -94,7 +98,15 @@ function plainText(text: string): StyledText {
   return { spans: [{ text }] };
 }
 
-/** A request row's text: its method, coloured and padded as a left badge, then its name -- Bruno's own layout. */
+/**
+ * A request row's text: its method, coloured and padded as a left badge,
+ * then its name -- Bruno's own layout. `TreeRow.badge` can't be used for
+ * this: the wire documents it as a right-aligned status indicator, where
+ * Bruno's method chip sits to the left of the name. A padded, coloured
+ * span of the row's own `StyledText` is the honest approximation; a real
+ * left-aligned `TreeRow` badge is a quadraui-node gap, not something this
+ * app can fake its way around.
+ */
 function requestText(request: RequestNode): StyledText {
   const color = METHOD_COLORS[request.method] ?? DEFAULT_METHOD_COLOR;
   return {
@@ -202,20 +214,69 @@ export function readContextMenuItemId(event: unknown): string | null {
   return typeof activated === "string" ? activated : null;
 }
 
+/**
+ * Reads a `{Tree: [treeId, {RowActivated: {path}}]}` event's path back
+ * out, or `null` for any other event. `Tree`'s own `onActivate` option
+ * only ever fires for `RowDoubleClicked` -- `js/app/runtime.ts`'s
+ * `CONTAINER_EVENT_MAP.Tree` has no `RowActivated` entry, unlike
+ * `DataTable`/`List`, which both map it to the same `on_activate` callback
+ * -- even though the wire's `TreeEvent::RowActivated` exists and really is
+ * what a real backend emits for Enter on a focused row (confirmed: a
+ * focus-scoped `KeyPressed("Enter")` on a `Tree` the engine already
+ * tracks a current row for comes back as this event, unclaimed, rather
+ * than reaching `onActivate`). `createApp`'s `onEvent` escape hatch reads
+ * it directly so Enter and a click both resolve through {@link
+ * activateItemAtPath}.
+ */
+export function readTreeRowActivated(event: unknown, treeId: string): number[] | null {
+  if (typeof event !== "object" || event === null) {
+    return null;
+  }
+  const tree = (event as Record<string, unknown>).Tree;
+  if (!Array.isArray(tree) || tree.length !== 2 || tree[0] !== treeId) {
+    return null;
+  }
+  const activation = tree[1];
+  if (typeof activation !== "object" || activation === null) {
+    return null;
+  }
+  const activated = (activation as Record<string, unknown>).RowActivated;
+  if (typeof activated !== "object" || activated === null) {
+    return null;
+  }
+  const path = (activated as Record<string, unknown>).path;
+  return Array.isArray(path) ? (path as number[]) : null;
+}
+
+/**
+ * The shared "what does activating this row mean" logic: a folder toggles
+ * open/closed, a request reports "open request". Both the `Tree`'s own
+ * `onClick`/`onActivate` (a left-click or a double-click) and
+ * `createApp`'s `onEvent` handling of a bare `RowActivated` (Enter) run a
+ * path through this.
+ */
+export function activateItemAtPath(
+  items: readonly CollectionItem[],
+  path: number[],
+  callbacks: Pick<SidebarCallbacks, "onToggleExpand" | "onOpenRequest">,
+): void {
+  const item = findItemAtPath(items, path);
+  if (item === null) {
+    return;
+  }
+  if (item.kind === "folder") {
+    callbacks.onToggleExpand(path);
+  } else if (item.kind === "request") {
+    callbacks.onOpenRequest(item, path);
+  }
+}
+
 /** Builds the sidebar's content: the filter input over the collection tree. `src/app.ts` wraps this in a `SidebarPanel`. */
 export function renderSidebar(options: SidebarViewOptions): Node {
   const flattened = flattenTree(options.items, options.filterText, options.expandedPaths);
 
   function activate(path: number[]): void {
-    const item = findItemAtPath(options.items, path);
-    if (item === null) {
-      return;
-    }
-    if (item.kind === "folder") {
-      options.onToggleExpand(path);
-    } else if (item.kind === "request") {
-      options.onOpenRequest(item, path);
-    }
+    activateItemAtPath(options.items, path, options);
   }
 
   const tree = Tree(flattened.map((f) => f.row), {

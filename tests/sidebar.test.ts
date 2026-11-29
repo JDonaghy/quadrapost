@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { boot } from "./harness.ts";
 import {
   SIDEBAR_FILTER_FIELD_ID,
@@ -12,8 +14,6 @@ import {
   toggleExpandedPath,
 } from "../src/sidebar.ts";
 import { loadCollection } from "../src/collection.ts";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 const FIXTURE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "collection");
 
@@ -40,7 +40,7 @@ test("a request row's badge shows its method text", async () => {
   }
 });
 
-test("a mouse click on a folder's chevron expands it, revealing its requests", async () => {
+test("toggling a folder's chevron expands it, revealing its requests", async () => {
   const h = await boot();
   try {
     h.find({ id: SIDEBAR_TREE_ID }).row({ text: "multipart" }).toggle();
@@ -114,6 +114,20 @@ test("filtering by a folder's own name reveals its whole contents", async () => 
   }
 });
 
+test("filtering by a nested item's name forces its ancestor folder open", async () => {
+  const h = await boot();
+  try {
+    h.find({ id: SIDEBAR_FILTER_FORM_ID }).focus();
+    h.type("broken");
+    const rowTexts = h.find({ id: SIDEBAR_TREE_ID }).rowTexts;
+    assert.deepEqual(rowTexts.length, 2);
+    assert.equal(rowTexts[0], "local");
+    assert.ok(rowTexts[1].startsWith("broken"));
+  } finally {
+    h.close();
+  }
+});
+
 test("clearing the filter restores the unfiltered tree", async () => {
   const h = await boot();
   try {
@@ -127,10 +141,14 @@ test("clearing the filter restores the unfiltered tree", async () => {
   }
 });
 
-test("a right-click on a request row opens a context menu through quadraui's own overlay, Enter/click on Open opens it, Enter/click on a request also opens it", async () => {
+test("a right-click on a request row opens a context menu through quadraui's own overlay, and clicking Open opens it", async () => {
   const h = await boot();
   try {
-    const [x, y] = h.locateAll("ping")[0] as [number, number];
+    const matches = h.locateAll("ping");
+    if (matches.length === 0) {
+      throw new Error('expected "ping" to be on screen before right-clicking it');
+    }
+    const [x, y] = matches[0] as [number, number];
     h.dispatch({ MouseDown: { button: "Right", position: { x, y }, modifiers: {} } });
     h.dispatch({ MouseUp: { button: "Right", position: { x, y } } });
     h.assertText("Open", "Rename", "Clone", "Delete");
@@ -146,6 +164,30 @@ test("a left click on a request row opens it", async () => {
   const h = await boot();
   try {
     h.clickText("ping");
+    h.assertText("Opened: GET ping");
+  } finally {
+    h.close();
+  }
+});
+
+test("pressing Enter on a focused request row opens it", async () => {
+  const h = await boot();
+  try {
+    // Click the "multipart" folder first: it expands (not opening any
+    // request) and gives the tree a real focused/current row to move the
+    // keyboard cursor from, the same as a user tabbing into the sidebar
+    // and arrowing down to a request would.
+    h.clickText("multipart");
+    const rowTexts = h.find({ id: SIDEBAR_TREE_ID }).rowTexts;
+    const pingIndex = rowTexts.indexOf("GET     ping");
+    const multipartIndex = rowTexts.indexOf("multipart");
+    assert.ok(pingIndex > multipartIndex);
+    for (let i = multipartIndex; i < pingIndex; i++) {
+      h.press("Down");
+    }
+    h.assertNotText("Opened:");
+
+    h.press("Enter");
     h.assertText("Opened: GET ping");
   } finally {
     h.close();
