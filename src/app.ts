@@ -1,7 +1,9 @@
 import { App, Column, SidebarPanel, Split, StatusBar } from "@quadraui/node/app";
 import type { Renderable } from "@quadraui/node/app";
 import type { Point } from "@quadraui/node/wire";
+import { setActiveEnvironmentByIndex } from "./env.ts";
 import type { Collection } from "./model.ts";
+import { isSendShortcut, renderRequestBar } from "./request_bar.ts";
 import {
   CONTEXT_MENU_OPEN_ID,
   SIDEBAR_TREE_ID,
@@ -13,7 +15,18 @@ import {
   renderSidebar,
   toggleExpandedPath,
 } from "./sidebar.ts";
-import { activateRelative, activateTab, closeActiveTab, closeTab, openTab, readKeyPressed, renderTabs, setTabUrl, tabShortcutFrom } from "./tabs.ts";
+import {
+  activateRelative,
+  activateTab,
+  closeActiveTab,
+  closeTab,
+  openTab,
+  readKeyPressed,
+  renderTabs,
+  setTabMethod,
+  setTabUrl,
+  tabShortcutFrom,
+} from "./tabs.ts";
 import { createAppState } from "./state.ts";
 import type { AppState } from "./state.ts";
 
@@ -46,6 +59,20 @@ export function createApp(options: CreateAppOptions): App {
     appInstance.actions.showOverlay("context_menu", { items: buildContextMenuItems() }, position);
   }
 
+  /**
+   * The request bar's Send -- its button, or `Ctrl+Enter` while the tab
+   * strip holds focus (see `onEvent`'s own `isSendShortcut` check below).
+   * Recording `state.lastSendRequest` (shown on the status bar) is this
+   * issue's whole contract: "Send fires an event (the response issue wires
+   * it up)" -- a later issue replaces this with a real HTTP call.
+   */
+  function handleSend(tabId: string): void {
+    const tab = state.tabs.open.find((candidate) => candidate.id === tabId);
+    if (tab !== undefined) {
+      state.lastSendRequest = { tabId, method: tab.method, url: tab.url };
+    }
+  }
+
   function view(): Renderable {
     const sidebarContent = renderSidebar({
       items: state.collection.items,
@@ -69,12 +96,20 @@ export function createApp(options: CreateAppOptions): App {
     const main = renderTabs(state.tabs, {
       onActivate: (id) => activateTab(state.tabs, id),
       onClose: (id) => closeTab(state.tabs, id),
-      onUrlChange: (id, value) => setTabUrl(state.tabs, id, value),
+      renderContent: (tab) =>
+        renderRequestBar(tab, state.collection.environments, state.env, {
+          onMethodChange: (id, method) => setTabMethod(state.tabs, id, method),
+          onUrlChange: (id, value) => setTabUrl(state.tabs, id, value),
+          onSend: (id) => handleSend(id),
+          onEnvironmentChange: (selectedIdx) => setActiveEnvironmentByIndex(state.env, state.collection.environments, selectedIdx),
+        }),
     });
     const body = Split(sidebar, main, { id: "shell-split", ratio: 0.25 });
+    const sent = state.lastSendRequest;
+    const rightSegments = sent === null ? [] : [{ text: `Sent ${sent.method} ${sent.url}`, fg: STATUS_TEXT_COLOR, bg: STATUS_BG_COLOR }];
     const statusBar = StatusBar(
       [{ text: "quadrapost", fg: STATUS_TEXT_COLOR, bg: STATUS_BG_COLOR }],
-      [],
+      rightSegments,
       { id: "status-bar", size: STATUS_BAR_HEIGHT },
     );
     return Column([body, statusBar]);
@@ -88,7 +123,8 @@ export function createApp(options: CreateAppOptions): App {
    * or being dismissed without a choice (`ContextMenuDismissed`), and the
    * tab strip's keyboard shortcuts (`Ctrl+Tab`/`Ctrl+Shift+Tab`/`Ctrl+W` --
    * see `tabShortcutFrom`'s doc for why these are read here rather than
-   * through a `Tabs` node option).
+   * through a `Tabs` node option) and the request bar's own `Ctrl+Enter`
+   * Send shortcut, read the same way for the same reason.
    */
   function onEvent(event: unknown): void {
     const activatedPath = readTreeRowActivated(event, SIDEBAR_TREE_ID);
@@ -119,13 +155,16 @@ export function createApp(options: CreateAppOptions): App {
       }
       return;
     }
-    const shortcut = tabShortcutFrom(readKeyPressed(event));
+    const parsedKey = readKeyPressed(event);
+    const shortcut = tabShortcutFrom(parsedKey);
     if (shortcut === "next") {
       activateRelative(state.tabs, 1);
     } else if (shortcut === "previous") {
       activateRelative(state.tabs, -1);
     } else if (shortcut === "close") {
       closeActiveTab(state.tabs);
+    } else if (isSendShortcut(parsedKey) && state.tabs.activeId !== null) {
+      handleSend(state.tabs.activeId);
     }
   }
 

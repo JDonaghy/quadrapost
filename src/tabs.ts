@@ -10,13 +10,14 @@
  * label mid-character, the same as a `Tree`'s own scroll; nothing in this
  * module measures or clips anything itself.
  *
- * A tab's content area is a placeholder (`renderTabContent`): a one-field
- * `Form` labelled with the request's method, its value the request's URL,
- * editable in memory only (never written back to the `.bru` file, per
- * CLAUDE.md) -- a stand-in for the real request bar/pane a later issue
- * replaces this with. Editing it is also this issue's only way to dirty a
- * tab: `isTabDirty` is true exactly when a tab's edited URL has diverged
- * from its request's own, same as an editor's unsaved-changes dot.
+ * A tab's content area is built by `TabsCallbacks.renderContent`, which
+ * `src/app.ts` supplies -- this module knows nothing about what that
+ * content actually is (`src/request_bar.ts`'s method/URL/Send bar today, a
+ * request/response pane alongside it once a later issue adds one); it only
+ * owns the strip itself and each tab's own edited method/URL, both in
+ * memory only (never written back to the `.bru` file, per CLAUDE.md).
+ * `isTabDirty` is true exactly when a tab's edited method or URL has
+ * diverged from its request's own, same as an editor's unsaved-changes dot.
  *
  * `TabOptions.title` (and the wire's own `TabItem.label`) is a plain
  * `string` -- unlike `TreeRow.text`, there is no `StyledText` span support
@@ -24,7 +25,7 @@
  * the sidebar's own method badge is. Reported upstream; see this issue's
  * closing notes.
  */
-import { Form, Tab, Tabs, Text, TextInputField } from "@quadraui/node/app";
+import { Tab, Tabs, Text } from "@quadraui/node/app";
 import type { Node } from "@quadraui/node/app";
 import type { RequestNode } from "./model.ts";
 import { pathKey } from "./sidebar.ts";
@@ -32,12 +33,14 @@ import { pathKey } from "./sidebar.ts";
 export const TABS_STRIP_ID = "tabs:strip";
 export const TABS_IDLE_TEXT_ID = "tabs:idle";
 
-/** One open request tab: which request it shows, and this placeholder's own in-memory edit of its URL. */
+/** One open request tab: which request it shows, and this tab's own in-memory edit of its method and URL. */
 export interface OpenTab {
   /** Stable across re-render: derived from the request's own tree path, so re-opening the same request focuses this tab instead of duplicating it. */
   id: string;
   path: number[];
   request: RequestNode;
+  /** This tab's own copy of the request's method -- diverges from `request.method` only in memory, never written back to it. */
+  method: string;
   /** This tab's own copy of the request's URL -- diverges from `request.url` only in memory, never written back to it. */
   url: string;
 }
@@ -63,9 +66,9 @@ function findTabIndex(state: TabsState, id: string): number {
   return state.open.findIndex((tab) => tab.id === id);
 }
 
-/** True once a tab's edited URL has diverged from its request's own -- this placeholder's whole notion of "edited". */
+/** True once a tab's edited method or URL has diverged from its request's own -- this tab strip's whole notion of "edited". */
 export function isTabDirty(tab: OpenTab): boolean {
-  return tab.url !== tab.request.url;
+  return tab.url !== tab.request.url || tab.method !== tab.request.method;
 }
 
 /**
@@ -80,7 +83,7 @@ export function openTab(state: TabsState, path: readonly number[], request: Requ
     state.activeId = id;
     return;
   }
-  state.open.push({ id, path: [...path], request, url: request.url });
+  state.open.push({ id, path: [...path], request, method: request.method, url: request.url });
   state.activeId = id;
 }
 
@@ -127,7 +130,7 @@ export function activateRelative(state: TabsState, delta: 1 | -1): void {
   state.activeId = state.open[next].id;
 }
 
-/** Updates tab `id`'s own edited URL -- the placeholder content's `onChange`. */
+/** Updates tab `id`'s own edited URL -- the request bar's own `onUrlChange`. */
 export function setTabUrl(state: TabsState, id: string, url: string): void {
   const tab = state.open.find((candidate) => candidate.id === id);
   if (tab !== undefined) {
@@ -135,35 +138,23 @@ export function setTabUrl(state: TabsState, id: string, url: string): void {
   }
 }
 
-function tabTitle(request: RequestNode): string {
-  return `${request.method} ${request.name}`;
+/** Updates tab `id`'s own edited method -- the request bar's own `onMethodChange`. */
+export function setTabMethod(state: TabsState, id: string, method: string): void {
+  const tab = state.open.find((candidate) => candidate.id === id);
+  if (tab !== undefined) {
+    tab.method = method;
+  }
 }
 
-function urlFieldId(tabId: string): string {
-  return `${tabId}:url-field`;
-}
-
-function urlFormId(tabId: string): string {
-  return `${tabId}:url-form`;
-}
-
-/** A tab's placeholder content: one editable field, the request's method as its label and its URL as its value. */
-function renderTabContent(tab: OpenTab, onUrlChange: (id: string, value: string) => void): Node {
-  return Form(
-    [
-      TextInputField(tab.request.method, tab.url, {
-        id: urlFieldId(tab.id),
-        onChange: (value) => onUrlChange(tab.id, value),
-      }),
-    ],
-    { id: urlFormId(tab.id), size: "content" },
-  );
+function tabTitle(tab: OpenTab): string {
+  return `${tab.method} ${tab.request.name}`;
 }
 
 export interface TabsCallbacks {
   onActivate(id: string): void;
   onClose(id: string): void;
-  onUrlChange(id: string, value: string): void;
+  /** Builds a tab's own content area -- `src/app.ts` supplies `src/request_bar.ts`'s `renderRequestBar`, bound to its own method/URL/environment callbacks; this module never constructs that content itself. */
+  renderContent(tab: OpenTab): Node;
 }
 
 /** Builds the tab strip, or the shell's idle placeholder when no request is open yet. */
@@ -173,8 +164,8 @@ export function renderTabs(state: TabsState, callbacks: TabsCallbacks): Node {
   }
   const activeIndex = Math.max(0, findTabIndex(state, state.activeId ?? ""));
   const tabs = state.open.map((tab) =>
-    Tab(renderTabContent(tab, callbacks.onUrlChange), {
-      title: tabTitle(tab.request),
+    Tab(callbacks.renderContent(tab), {
+      title: tabTitle(tab),
       id: tab.id,
       closable: true,
       isDirty: isTabDirty(tab),
