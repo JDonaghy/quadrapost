@@ -1,0 +1,21 @@
+meta {
+  name: params and headers
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{host}}/search?q=bruno&limit=10
+  body: none
+  auth: none
+}
+
+params:query {
+  q: bruno
+  ~limit: 10
+}
+
+headers {
+  Accept: application/json
+  ~X-Debug: 1
+}
