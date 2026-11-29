@@ -4,10 +4,13 @@ import type { Point } from "@quadraui/node/wire";
 import type { Collection, RequestNode } from "./model.ts";
 import {
   CONTEXT_MENU_OPEN_ID,
+  SIDEBAR_TREE_ID,
+  activateItemAtPath,
   buildContextMenuItems,
   createSidebarState,
   findItemAtPath,
   readContextMenuItemId,
+  readTreeRowActivated,
   renderSidebar,
   toggleExpandedPath,
 } from "./sidebar.ts";
@@ -97,8 +100,27 @@ export function createApp(options: CreateAppOptions): App {
     return Column([body, statusBar]);
   }
 
-  /** The sidebar's context menu resolving (`ContextMenuItemActivated`) or being dismissed without a choice (`ContextMenuDismissed`) -- neither routes through a node callback, so both land here instead. */
+  /**
+   * Three sidebar events that don't route through a node callback, so all
+   * three land here instead: a `Tree` row's `RowActivated` (Enter on a
+   * focused row -- see `readTreeRowActivated`'s doc for why `Tree.onActivate`
+   * itself never fires for this), the context menu resolving
+   * (`ContextMenuItemActivated`), and the context menu being dismissed
+   * without a choice (`ContextMenuDismissed`).
+   */
   function onEvent(event: unknown): void {
+    const activatedPath = readTreeRowActivated(event, SIDEBAR_TREE_ID);
+    if (activatedPath !== null) {
+      activateItemAtPath(state.collection.items, activatedPath, {
+        onToggleExpand: (path) => {
+          toggleExpandedPath(state.sidebar.expandedPaths, path);
+        },
+        onOpenRequest: (request) => {
+          state.openedRequest = request;
+        },
+      });
+      return;
+    }
     if (event === "ContextMenuDismissed") {
       state.sidebar.pendingContextPath = null;
       return;
