@@ -1,29 +1,43 @@
 /**
  * All of quadrapost's mutable state, held in one place -- `src/app.ts` is
  * this module's only writer. Every screen-region module (`sidebar.ts`,
- * `tabs.ts`, and siblings still to come) reads its own slice off this and
- * reports back through callbacks; none of them own any of it themselves.
- * Each slice's own shape and `create*State()` constructor stays with the
- * module it belongs to (`SidebarState` in `sidebar.ts`, `TabsState` in
- * `tabs.ts`) -- this module only aggregates them.
+ * `tabs.ts`, `env.ts`, and siblings still to come) reads its own slice off
+ * this and reports back through callbacks; none of them own any of it
+ * themselves. Each slice's own shape and `create*State()` constructor stays
+ * with the module it belongs to (`SidebarState` in `sidebar.ts`,
+ * `TabsState` in `tabs.ts`, `EnvState` in `env.ts`) -- this module only
+ * aggregates them.
  */
+import { createEnvState } from "./env.ts";
+import type { EnvState } from "./env.ts";
 import type { Collection } from "./model.ts";
 import { createSidebarState } from "./sidebar.ts";
 import type { SidebarState } from "./sidebar.ts";
 import { createTabsState } from "./tabs.ts";
 import type { TabsState } from "./tabs.ts";
 
+/** The last Send the request bar fired, or `null` before any tab has sent one -- `src/request_bar.ts`'s own `onSend` sets this; a later issue replaces it with a real HTTP call. */
+export interface LastSendRequest {
+  tabId: string;
+  method: string;
+  url: string;
+}
+
 export interface AppState {
   collection: Collection;
   sidebar: SidebarState;
   tabs: TabsState;
+  env: EnvState;
+  lastSendRequest: LastSendRequest | null;
 }
 
-/** A fresh `AppState` for `collection`: nothing expanded or filtered, no tabs open. */
+/** A fresh `AppState` for `collection`: nothing expanded or filtered, no tabs open, no environment active, nothing sent yet. */
 export function createAppState(collection: Collection): AppState {
   return {
     collection,
     sidebar: createSidebarState(),
     tabs: createTabsState(),
+    env: createEnvState(),
+    lastSendRequest: null,
   };
 }
