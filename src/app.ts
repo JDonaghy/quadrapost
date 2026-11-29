@@ -2,8 +2,10 @@ import { App, Column, SidebarPanel, Split, StatusBar } from "@quadraui/node/app"
 import type { Renderable } from "@quadraui/node/app";
 import type { Point } from "@quadraui/node/wire";
 import { setActiveEnvironmentByIndex } from "./env.ts";
-import type { Collection } from "./model.ts";
+import type { Collection, KeyValuePair } from "./model.ts";
 import { isSendShortcut, renderRequestBar } from "./request_bar.ts";
+import { getRequestPaneTab, mergeParamsFromUrl, removeRequestPaneTab, renderRequestPane, setBodyMode, urlWithParams } from "./request_pane.ts";
+import type { RequestPaneTabState } from "./request_pane.ts";
 import {
   CONTEXT_MENU_OPEN_ID,
   SIDEBAR_TREE_ID,
@@ -27,6 +29,7 @@ import {
   setTabUrl,
   tabShortcutFrom,
 } from "./tabs.ts";
+import type { OpenTab } from "./tabs.ts";
 import { createAppState } from "./state.ts";
 import type { AppState } from "./state.ts";
 
@@ -73,6 +76,28 @@ export function createApp(options: CreateAppOptions): App {
     }
   }
 
+  /**
+   * The URL field's own `onChange`, extended to keep Params in sync:
+   * `setTabUrl` stays this tab's one source of truth for its URL, and
+   * `mergeParamsFromUrl` re-derives this tab's own params list from it --
+   * see `request_pane.ts`'s own doc for the one-way-per-direction split
+   * this and {@link handleParamsChange} together form.
+   */
+  function handleUrlChange(tabId: string, url: string): void {
+    setTabUrl(state.tabs, tabId, url);
+    const tab = state.tabs.open.find((candidate) => candidate.id === tabId);
+    if (tab !== undefined) {
+      const pane = getRequestPaneTab(state.requestPane, tab);
+      pane.params = mergeParamsFromUrl(pane.params, url);
+    }
+  }
+
+  /** Params' own `onChange`, extended to rewrite the tab's URL from the edited list -- {@link handleUrlChange}'s own inverse. */
+  function handleParamsChange(tab: OpenTab, pane: RequestPaneTabState, params: KeyValuePair[]): void {
+    pane.params = params;
+    setTabUrl(state.tabs, tab.id, urlWithParams(tab.url, params));
+  }
+
   function view(): Renderable {
     const sidebarContent = renderSidebar({
       items: state.collection.items,
@@ -95,14 +120,38 @@ export function createApp(options: CreateAppOptions): App {
     const sidebar = SidebarPanel(sidebarContent, { id: "sidebar" });
     const main = renderTabs(state.tabs, {
       onActivate: (id) => activateTab(state.tabs, id),
-      onClose: (id) => closeTab(state.tabs, id),
-      renderContent: (tab) =>
-        renderRequestBar(tab, state.collection.environments, state.env, {
+      onClose: (id) => {
+        closeTab(state.tabs, id);
+        removeRequestPaneTab(state.requestPane, id);
+      },
+      renderContent: (tab) => {
+        const requestBar = renderRequestBar(tab, state.collection.environments, state.env, {
           onMethodChange: (id, method) => setTabMethod(state.tabs, id, method),
-          onUrlChange: (id, value) => setTabUrl(state.tabs, id, value),
+          onUrlChange: (id, value) => handleUrlChange(id, value),
           onSend: (id) => handleSend(id),
           onEnvironmentChange: (selectedIdx) => setActiveEnvironmentByIndex(state.env, state.collection.environments, selectedIdx),
-        }),
+        });
+        const pane = getRequestPaneTab(state.requestPane, tab);
+        const requestPane = renderRequestPane(tab.id, pane, {
+          onParamsChange: (params) => handleParamsChange(tab, pane, params),
+          onHeadersChange: (headers) => {
+            pane.headers = headers;
+          },
+          onBodyModeChange: (mode) => {
+            pane.body = setBodyMode(pane.body, mode);
+          },
+          onBodyContentChange: (content) => {
+            pane.body = { ...pane.body, content };
+          },
+          onBodyFieldsChange: (fields) => {
+            pane.body = { ...pane.body, fields };
+          },
+          onSubTabChange: (subTab) => {
+            pane.activeSubTab = subTab;
+          },
+        });
+        return Column([requestBar, requestPane]);
+      },
     });
     const body = Split(sidebar, main, { id: "shell-split", ratio: 0.25 });
     const sent = state.lastSendRequest;

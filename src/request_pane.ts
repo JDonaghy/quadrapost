@@ -1,0 +1,228 @@
+/**
+ * The request sub-tabs below the request bar: Params, Body, Headers and
+ * Auth. `src/app.ts` stacks {@link renderRequestPane} under
+ * `src/request_bar.ts`'s own `renderRequestBar` as a tab's full content,
+ * the same way that module's own doc already anticipated. Each open tab
+ * gets its own {@link RequestPaneTabState} (params/headers/body edits, plus
+ * which sub-tab is showing), lazily seeded from `OpenTab.request` the first
+ * time it's touched -- same "edits stay in memory, never written back to
+ * the `.bru` file" rule `tabs.ts`'s own method/URL state already follows,
+ * just for one more slice of the same tab.
+ *
+ * Params and the URL's query string are kept in sync in both directions:
+ * {@link urlWithParams} rewrites the URL from an edited params list (an
+ * edit this module's own caller applies back onto `OpenTab.url` through
+ * `tabs.ts`'s existing `setTabUrl` -- this module never reaches into
+ * `TabsState` itself); {@link mergeParamsFromUrl} rewrites the params list
+ * from an edited URL, replacing every row the new query string mentions
+ * (always enabled, in the query's own order) while keeping every other
+ * disabled row exactly as it was -- one the query string says nothing
+ * about at all has nothing to reconcile it against.
+ */
+import { Tab, Tabs, Text } from "@quadraui/node/app";
+import type { Node } from "@quadraui/node/app";
+import { renderBodyEditor } from "./body_editor.ts";
+export { setBodyMode } from "./body_editor.ts";
+import { renderKvTable } from "./kv_table.ts";
+import type { BodyMode, KeyValuePair, RequestBody, RequestNode } from "./model.ts";
+import type { OpenTab } from "./tabs.ts";
+
+export type SubTabKind = "params" | "body" | "headers" | "auth";
+
+const SUB_TAB_ORDER: readonly SubTabKind[] = ["params", "body", "headers", "auth"];
+
+/** One open tab's own params/headers/body edits, plus which sub-tab is showing. Seeded from the tab's `RequestNode` the first time {@link getRequestPaneTab} sees that tab's id. */
+export interface RequestPaneTabState {
+  activeSubTab: SubTabKind;
+  params: KeyValuePair[];
+  headers: KeyValuePair[];
+  body: RequestBody;
+}
+
+/** Every open tab's own {@link RequestPaneTabState}, keyed by `OpenTab.id`. */
+export type RequestPaneState = Record<string, RequestPaneTabState>;
+
+/** A fresh, empty `RequestPaneState` -- no tab has been touched yet. */
+export function createRequestPaneState(): RequestPaneState {
+  return {};
+}
+
+function freshTabState(request: RequestNode): RequestPaneTabState {
+  return {
+    activeSubTab: "params",
+    params: request.params.map((row) => ({ ...row })),
+    headers: request.headers.map((row) => ({ ...row })),
+    body: { ...request.body },
+  };
+}
+
+/** `state`'s own entry for `tab`, creating (and storing) one from `tab.request` the first time this tab's id is seen. */
+export function getRequestPaneTab(state: RequestPaneState, tab: OpenTab): RequestPaneTabState {
+  const existing = state[tab.id];
+  if (existing !== undefined) {
+    return existing;
+  }
+  const created = freshTabState(tab.request);
+  state[tab.id] = created;
+  return created;
+}
+
+/** Drops `tabId`'s own entry -- `src/app.ts` calls this alongside `tabs.ts`'s own `closeTab` so a closed tab's edits don't linger forever. */
+export function removeRequestPaneTab(state: RequestPaneState, tabId: string): void {
+  delete state[tabId];
+}
+
+const TEMPLATE_TOKEN = /\{\{[^{}]*\}\}/g;
+
+/** `encodeURIComponent`, except a `{{name}}` token is left exactly as written -- rewriting a param into the URL must not mangle a Bruno variable reference into percent-escaped braces. */
+function encodeQueryPart(text: string): string {
+  let result = "";
+  let lastIndex = 0;
+  for (const match of text.matchAll(TEMPLATE_TOKEN)) {
+    const start = match.index ?? 0;
+    result += encodeURIComponent(text.slice(lastIndex, start));
+    result += match[0];
+    lastIndex = start + match[0].length;
+  }
+  result += encodeURIComponent(text.slice(lastIndex));
+  return result;
+}
+
+function decodeQueryPart(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/** `url` split into its base (scheme/host/path), query string (without the leading `?`) and hash (with the leading `#`, or `""`). */
+export function splitUrl(url: string): { base: string; query: string; hash: string } {
+  const hashIndex = url.indexOf("#");
+  const beforeHash = hashIndex === -1 ? url : url.slice(0, hashIndex);
+  const hash = hashIndex === -1 ? "" : url.slice(hashIndex);
+  const queryIndex = beforeHash.indexOf("?");
+  const base = queryIndex === -1 ? beforeHash : beforeHash.slice(0, queryIndex);
+  const query = queryIndex === -1 ? "" : beforeHash.slice(queryIndex + 1);
+  return { base, query, hash };
+}
+
+/** The query string (no leading `?`) `params`' own enabled rows encode to, in list order. */
+export function queryStringFromParams(params: readonly KeyValuePair[]): string {
+  return params
+    .filter((param) => param.enabled)
+    .map((param) => `${encodeQueryPart(param.name)}=${encodeQueryPart(param.value)}`)
+    .join("&");
+}
+
+/** `url`'s own query string, decoded into rows (every one `enabled: true` -- a URL carries no disabled marker of its own). */
+export function paramsFromUrl(url: string): KeyValuePair[] {
+  const { query } = splitUrl(url);
+  if (query === "") {
+    return [];
+  }
+  return query.split("&").map((pair) => {
+    const eq = pair.indexOf("=");
+    const rawName = eq === -1 ? pair : pair.slice(0, eq);
+    const rawValue = eq === -1 ? "" : pair.slice(eq + 1);
+    return { name: decodeQueryPart(rawName), value: decodeQueryPart(rawValue), enabled: true };
+  });
+}
+
+/** `url` with its query string rewritten from `params`' own enabled rows -- {@link paramsFromUrl}'s inverse, modulo a disabled row (which never reaches the URL either way). */
+export function urlWithParams(url: string, params: readonly KeyValuePair[]): string {
+  const { base, hash } = splitUrl(url);
+  const query = queryStringFromParams(params);
+  return query === "" ? `${base}${hash}` : `${base}?${query}${hash}`;
+}
+
+/**
+ * `existingParams` after `url`'s own query string wins: every enabled row
+ * is replaced outright by {@link paramsFromUrl}`(url)`, in that order;
+ * every disabled row in `existingParams` is kept, appended after, exactly
+ * as it was.
+ */
+export function mergeParamsFromUrl(existingParams: readonly KeyValuePair[], url: string): KeyValuePair[] {
+  const fromUrl = paramsFromUrl(url);
+  const fromUrlNames = new Set(fromUrl.map((param) => param.name));
+  // A disabled row survives only if the new URL says nothing at all about
+  // its name -- one that *does* reappear there is the live, enabled value
+  // now, not a stale duplicate of it.
+  const disabled = existingParams.filter((param) => !param.enabled && !fromUrlNames.has(param.name));
+  return [...fromUrl, ...disabled];
+}
+
+function subTabTitle(kind: SubTabKind, pane: RequestPaneTabState): string {
+  switch (kind) {
+    case "params":
+      return `Params ${pane.params.length}`;
+    case "headers":
+      return `Headers ${pane.headers.length}`;
+    case "body":
+      return "Body";
+    case "auth":
+      return "Auth";
+  }
+}
+
+export function subTabsId(tabId: string): string {
+  return `${tabId}:request-pane`;
+}
+
+export function subTabContentId(tabId: string, kind: SubTabKind): string {
+  return `${tabId}:request-pane:${kind}`;
+}
+
+export function paramsIdPrefix(tabId: string): string {
+  return `${tabId}:params`;
+}
+
+export function headersIdPrefix(tabId: string): string {
+  return `${tabId}:headers`;
+}
+
+export function bodyIdPrefix(tabId: string): string {
+  return `${tabId}:body`;
+}
+
+/** No request in `tests/fixtures` (or any `.bru` file this app loads) carries auth data yet -- `src/model.ts`'s `RequestNode` has no `auth` field, and `src/collection.ts` parses none off disk. This is this sub-tab's own honest state until that lands. */
+export const AUTH_PLACEHOLDER_TEXT = "No auth info available for this request.";
+
+export interface RequestPaneCallbacks {
+  onParamsChange(params: KeyValuePair[]): void;
+  onHeadersChange(headers: KeyValuePair[]): void;
+  onBodyModeChange(mode: BodyMode): void;
+  onBodyContentChange(content: string): void;
+  onBodyFieldsChange(fields: KeyValuePair[]): void;
+  onSubTabChange(subTab: SubTabKind): void;
+}
+
+/** Builds the sub-tab strip -- Params/Body/Headers/Auth, each with its own content already built -- for one open tab. */
+export function renderRequestPane(tabId: string, pane: RequestPaneTabState, callbacks: RequestPaneCallbacks): Node {
+  const tabs = SUB_TAB_ORDER.map((kind) => {
+    const content: Node =
+      kind === "params"
+        ? renderKvTable(pane.params, { idPrefix: paramsIdPrefix(tabId), onChange: callbacks.onParamsChange })
+        : kind === "headers"
+          ? renderKvTable(pane.headers, { idPrefix: headersIdPrefix(tabId), onChange: callbacks.onHeadersChange })
+          : kind === "body"
+            ? renderBodyEditor(pane.body, bodyIdPrefix(tabId), {
+                onModeChange: callbacks.onBodyModeChange,
+                onContentChange: callbacks.onBodyContentChange,
+                onFieldsChange: callbacks.onBodyFieldsChange,
+              })
+            : Text(AUTH_PLACEHOLDER_TEXT);
+    return Tab(content, { title: subTabTitle(kind, pane), id: subTabContentId(tabId, kind), closable: false });
+  });
+  const activeIndex = Math.max(0, SUB_TAB_ORDER.indexOf(pane.activeSubTab));
+  return Tabs(tabs, {
+    id: subTabsId(tabId),
+    activeIndex,
+    onActivate: (index) => {
+      const kind = SUB_TAB_ORDER[index];
+      if (kind !== undefined) {
+        callbacks.onSubTabChange(kind);
+      }
+    },
+  });
+}

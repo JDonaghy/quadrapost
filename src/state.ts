@@ -5,12 +5,14 @@
  * this and reports back through callbacks; none of them own any of it
  * themselves. Each slice's own shape and `create*State()` constructor stays
  * with the module it belongs to (`SidebarState` in `sidebar.ts`,
- * `TabsState` in `tabs.ts`, `EnvState` in `env.ts`) -- this module only
- * aggregates them.
+ * `TabsState` in `tabs.ts`, `EnvState` in `env.ts`, `RequestPaneState` in
+ * `request_pane.ts`) -- this module only aggregates them.
  */
 import { createEnvState } from "./env.ts";
 import type { EnvState } from "./env.ts";
 import type { Collection } from "./model.ts";
+import { createRequestPaneState } from "./request_pane.ts";
+import type { RequestPaneState } from "./request_pane.ts";
 import { createSidebarState } from "./sidebar.ts";
 import type { SidebarState } from "./sidebar.ts";
 import { createTabsState } from "./tabs.ts";
@@ -28,6 +30,7 @@ export interface AppState {
   sidebar: SidebarState;
   tabs: TabsState;
   env: EnvState;
+  requestPane: RequestPaneState;
   lastSendRequest: LastSendRequest | null;
 }
 
@@ -38,6 +41,7 @@ export function createAppState(collection: Collection): AppState {
     sidebar: createSidebarState(),
     tabs: createTabsState(),
     env: createEnvState(),
+    requestPane: createRequestPaneState(),
     lastSendRequest: null,
   };
 }
