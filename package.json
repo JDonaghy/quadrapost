@@ -9,7 +9,10 @@
   },
   "scripts": {
     "start": "node src/main.ts",
+    "ensure-deps": "node scripts/ensure_deps.ts",
+    "pretypecheck": "npm run ensure-deps",
     "typecheck": "tsc --noEmit --strict",
+    "pretest": "npm run ensure-deps",
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
