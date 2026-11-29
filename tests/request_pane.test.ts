@@ -118,6 +118,34 @@ test("editing Params rewrites the URL, and editing the URL updates Params", asyn
   }
 });
 
+test("Ctrl+W drops a closed tab's own Params edits, so reopening the request starts fresh from it", async () => {
+  const h = await bootWide();
+  try {
+    openParamsAndHeaders(h);
+    const paramsPrefix = paramsIdPrefix(PARAMS_HEADERS_TAB_ID);
+
+    // Edit "q" -- the URL and Params table both reflect the edit.
+    setText(h, kvValueFieldId(paramsPrefix, 0), "brunoX");
+    assert.equal(urlFieldValue(h, PARAMS_HEADERS_TAB_ID), "{{host}}/search?q=brunoX");
+
+    // Close the tab with Ctrl+W, not its own close button.
+    h.press("w", { ctrl: true });
+    assert.equal(h.exists({ id: subTabsId(PARAMS_HEADERS_TAB_ID), includeHidden: true }), false);
+
+    // Reopening the same request gets the same tab id (`tabIdForPath`), so a
+    // leaked `RequestPaneTabState` would resurrect the stale "brunoX" edit
+    // here. The URL resets to the request's own, and Params must match it.
+    // ("local" is already expanded from `openParamsAndHeaders` above, so
+    // clicking it again would collapse it instead of opening the request.)
+    h.clickText("params and headers");
+    assert.equal(urlFieldValue(h, PARAMS_HEADERS_TAB_ID), "{{host}}/search?q=bruno&limit=10");
+    const fields = h.find({ id: kvFormId(paramsPrefix) }).descriptor.fields;
+    assert.equal(fields[2].kind.TextInput.value, "bruno");
+  } finally {
+    h.close();
+  }
+});
+
 test("switching the Body mode swaps the editor, keeping a text mode's own content across the trip", async () => {
   const h = await bootWide();
   try {
