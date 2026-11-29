@@ -14,6 +14,7 @@ import {
   toggleExpandedPath,
 } from "../src/sidebar.ts";
 import { loadCollection } from "../src/collection.ts";
+import { TABS_STRIP_ID } from "../src/tabs.ts";
 
 const FIXTURE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "collection");
 
@@ -154,7 +155,7 @@ test("a right-click on a request row opens a context menu through quadraui's own
     h.assertText("Open", "Rename", "Clone", "Delete");
 
     h.clickText("Open");
-    h.assertText("Opened: GET ping");
+    assert.deepEqual(h.find({ id: TABS_STRIP_ID }).tabs.map((tab) => tab.title), ["GET ping"]);
   } finally {
     h.close();
   }
@@ -164,7 +165,7 @@ test("a left click on a request row opens it", async () => {
   const h = await boot();
   try {
     h.clickText("ping");
-    h.assertText("Opened: GET ping");
+    assert.deepEqual(h.find({ id: TABS_STRIP_ID }).tabs.map((tab) => tab.title), ["GET ping"]);
   } finally {
     h.close();
   }
@@ -185,10 +186,10 @@ test("pressing Enter on a focused request row opens it", async () => {
     for (let i = multipartIndex; i < pingIndex; i++) {
       h.press("Down");
     }
-    h.assertNotText("Opened:");
+    assert.equal(h.query({ id: TABS_STRIP_ID }), null);
 
     h.press("Enter");
-    h.assertText("Opened: GET ping");
+    assert.deepEqual(h.find({ id: TABS_STRIP_ID }).tabs.map((tab) => tab.title), ["GET ping"]);
   } finally {
     h.close();
   }
