@@ -13,12 +13,14 @@ import type { EnvState } from "./env.ts";
 import type { Collection } from "./model.ts";
 import { createRequestPaneState } from "./request_pane.ts";
 import type { RequestPaneState } from "./request_pane.ts";
+import { createResponsePaneState } from "./response_pane.ts";
+import type { ResponsePaneState } from "./response_pane.ts";
 import { createSidebarState } from "./sidebar.ts";
 import type { SidebarState } from "./sidebar.ts";
 import { createTabsState } from "./tabs.ts";
 import type { TabsState } from "./tabs.ts";
 
-/** The last Send the request bar fired, or `null` before any tab has sent one -- `src/request_bar.ts`'s own `onSend` sets this; a later issue replaces it with a real HTTP call. */
+/** The last Send the request bar fired, or `null` before any tab has sent one -- `src/app.ts`'s own `handleSend` sets this; `response` (below) carries the actual HTTP outcome. */
 export interface LastSendRequest {
   tabId: string;
   method: string;
@@ -31,6 +33,7 @@ export interface AppState {
   tabs: TabsState;
   env: EnvState;
   requestPane: RequestPaneState;
+  response: ResponsePaneState;
   lastSendRequest: LastSendRequest | null;
 }
 
@@ -42,6 +45,7 @@ export function createAppState(collection: Collection): AppState {
     tabs: createTabsState(),
     env: createEnvState(),
     requestPane: createRequestPaneState(),
+    response: createResponsePaneState(),
     lastSendRequest: null,
   };
 }

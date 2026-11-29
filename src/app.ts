@@ -2,10 +2,12 @@ import { App, Column, SidebarPanel, Split, StatusBar } from "@quadraui/node/app"
 import type { Renderable } from "@quadraui/node/app";
 import type { Point } from "@quadraui/node/wire";
 import { setActiveEnvironmentByIndex } from "./env.ts";
+import { sendRequest } from "./http.ts";
 import type { Collection, KeyValuePair } from "./model.ts";
 import { isSendShortcut, renderRequestBar } from "./request_bar.ts";
 import { getRequestPaneTab, mergeParamsFromUrl, removeRequestPaneTab, renderRequestPane, setBodyMode, urlWithParams } from "./request_pane.ts";
 import type { RequestPaneTabState } from "./request_pane.ts";
+import { getResponseTab, removeResponseTab, renderResponsePane } from "./response_pane.ts";
 import {
   CONTEXT_MENU_OPEN_ID,
   SIDEBAR_TREE_ID,
@@ -63,29 +65,83 @@ export function createApp(options: CreateAppOptions): App {
 
   /**
    * The one way a tab ever closes: drops it from the tab strip and its
-   * `RequestPaneTabState` together, so a later `openTab` for the same
-   * request starts from `request.url`/`request.method` again instead of
-   * resurrecting stale Params/Headers/Body edits. Both the tab strip's own
+   * `RequestPaneTabState`/`TabResponseState` together, so a later `openTab`
+   * for the same request starts from `request.url`/`request.method` again
+   * instead of resurrecting stale Params/Headers/Body edits, and so an
+   * in-flight request for a closed tab doesn't keep running (or, once it
+   * settles, write into a pane nobody can see). Both the tab strip's own
    * `onClose` and `Ctrl+W` (`onEvent`'s `shortcut === "close"` branch) call
    * this instead of `closeTab` directly.
    */
   function closeTabAndPane(id: string): void {
+    state.response[id]?.abort?.();
     closeTab(state.tabs, id);
     removeRequestPaneTab(state.requestPane, id);
+    removeResponseTab(state.response, id);
   }
 
   /**
    * The request bar's Send -- its button, or `Ctrl+Enter` while the tab
    * strip holds focus (see `onEvent`'s own `isSendShortcut` check below).
-   * Recording `state.lastSendRequest` (shown on the status bar) is this
-   * issue's whole contract: "Send fires an event (the response issue wires
-   * it up)" -- a later issue replaces this with a real HTTP call.
+   * Starts `src/http.ts`'s `sendRequest` (environment-interpolated, body
+   * built from this tab's own mode) and returns immediately -- the request
+   * runs to completion off this call stack, so the UI stays responsive and
+   * {@link handleCancel} can abort it in the meantime. Once it settles,
+   * `responseState.generation` is checked before applying the result (see
+   * `response_pane.ts`'s own doc for why), then `appInstance.qui.waker()`
+   * wakes a live `runTui()`/`runNative()` session so it repaints without
+   * waiting for the next real keypress; a test instead calls
+   * `Harness.refresh()` after awaiting the same promise directly.
    */
   function handleSend(tabId: string): void {
     const tab = state.tabs.open.find((candidate) => candidate.id === tabId);
-    if (tab !== undefined) {
-      state.lastSendRequest = { tabId, method: tab.method, url: tab.url };
+    if (tab === undefined) {
+      return;
     }
+    state.lastSendRequest = { tabId, method: tab.method, url: tab.url };
+    const pane = getRequestPaneTab(state.requestPane, tab);
+    const responseState = getResponseTab(state.response, tabId);
+    responseState.generation += 1;
+    const generation = responseState.generation;
+    responseState.status = "sending";
+    responseState.request = { method: tab.method, url: tab.url };
+    responseState.result = null;
+    responseState.errorMessage = null;
+    const sent = sendRequest({
+      method: tab.method,
+      url: tab.url,
+      headers: pane.headers,
+      body: pane.body,
+      environments: state.collection.environments,
+      activeEnvironmentName: state.env.activeName,
+    });
+    responseState.abort = sent.abort;
+    sent.result.then((result) => {
+      if (responseState.generation !== generation) {
+        return;
+      }
+      responseState.abort = null;
+      if (result.ok) {
+        responseState.status = "success";
+        responseState.result = {
+          status: result.status,
+          statusText: result.statusText,
+          headers: result.headers,
+          bodyText: result.bodyText,
+          elapsedMs: result.elapsedMs,
+          sizeBytes: result.sizeBytes,
+        };
+      } else {
+        responseState.status = result.cancelled ? "cancelled" : "error";
+        responseState.errorMessage = result.message;
+      }
+      appInstance.qui.waker().wake();
+    });
+  }
+
+  /** The response pane's own Cancel button, shown only while a request is in flight. */
+  function handleCancel(tabId: string): void {
+    getResponseTab(state.response, tabId).abort?.();
   }
 
   /**
@@ -159,7 +215,18 @@ export function createApp(options: CreateAppOptions): App {
             pane.activeSubTab = subTab;
           },
         });
-        return Column([requestBar, requestPane]);
+        const responseState = getResponseTab(state.response, tab.id);
+        const responsePane = renderResponsePane(tab.id, responseState, {
+          onCancel: () => handleCancel(tab.id),
+          onSubTabChange: (subTab) => {
+            responseState.activeSubTab = subTab;
+          },
+        });
+        return Split(Column([requestBar, requestPane]), responsePane, {
+          id: `${tab.id}:response-split`,
+          orientation: "vertical",
+          ratio: 0.7,
+        });
       },
     });
     const body = Split(sidebar, main, { id: "shell-split", ratio: 0.25 });
