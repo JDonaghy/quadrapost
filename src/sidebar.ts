@@ -1,0 +1,252 @@
+/**
+ * The left sidebar: a filter input above a `Tree` of the loaded collection.
+ * Folders expand/collapse (by chevron click, row click, or the keyboard);
+ * a request row's method is a coloured prefix on its own row text, as in
+ * Bruno; a right-click on a request row opens a quadraui `context_menu`
+ * overlay with Open (wired) plus Rename/Clone/Delete (disabled, pending a
+ * real rename/clone/delete flow). This module owns no state of its own --
+ * it reads the `SidebarState` slice `src/app.ts` holds and reports back
+ * through the callbacks on `SidebarViewOptions`.
+ */
+import { Column, Form, TextInputField, Tree } from "@quadraui/node/app";
+import type { Node } from "@quadraui/node/app";
+import type { Color, ContextMenuItem, MouseButton, Point, StyledText, TreeRow, TreeStyle } from "@quadraui/node/wire";
+import type { CollectionItem, RequestNode } from "./model.ts";
+
+export const SIDEBAR_FILTER_FORM_ID = "sidebar:filter";
+export const SIDEBAR_FILTER_FIELD_ID = "sidebar:filter:field";
+export const SIDEBAR_TREE_ID = "sidebar:tree";
+
+export const CONTEXT_MENU_OPEN_ID = "sidebar:menu:open";
+export const CONTEXT_MENU_RENAME_ID = "sidebar:menu:rename";
+export const CONTEXT_MENU_CLONE_ID = "sidebar:menu:clone";
+export const CONTEXT_MENU_DELETE_ID = "sidebar:menu:delete";
+
+/** The mutable slice of sidebar UI state `src/app.ts` holds, read (never owned) by this module's render function. */
+export interface SidebarState {
+  /** Narrows the tree to rows matching this text (case-insensitive); empty means unfiltered. */
+  filterText: string;
+  /** Serialized (`pathKey`) tree paths of folders the user has manually expanded. */
+  expandedPaths: Set<string>;
+  /** The tree path a right-click's context menu was opened for, until its menu resolves or is dismissed. */
+  pendingContextPath: number[] | null;
+}
+
+/** A fresh, empty `SidebarState`: no filter, nothing expanded, no pending menu. */
+export function createSidebarState(): SidebarState {
+  return { filterText: "", expandedPaths: new Set(), pendingContextPath: null };
+}
+
+export interface SidebarCallbacks {
+  onFilterChange(text: string): void;
+  onToggleExpand(path: number[]): void;
+  onOpenRequest(request: RequestNode, path: number[]): void;
+  onContextMenuRequested(path: number[], position: Point, request: RequestNode): void;
+}
+
+export interface SidebarViewOptions extends SidebarCallbacks {
+  items: readonly CollectionItem[];
+  filterText: string;
+  expandedPaths: ReadonlySet<string>;
+}
+
+/** Joins a tree path into the string key `SidebarState.expandedPaths` stores it under. */
+export function pathKey(path: readonly number[]): string {
+  return path.join(",");
+}
+
+/** Toggles `path`'s membership in `expandedPaths`, in place. */
+export function toggleExpandedPath(expandedPaths: Set<string>, path: readonly number[]): void {
+  const key = pathKey(path);
+  if (expandedPaths.has(key)) {
+    expandedPaths.delete(key);
+  } else {
+    expandedPaths.add(key);
+  }
+}
+
+/** Walks `path` (a sequence of child indices) down `items`, the real unfiltered tree -- the same path shape a `TreeRow`/`onContextMenu`/`onClick` carries. `null` for an out-of-range index at any depth. */
+export function findItemAtPath(items: readonly CollectionItem[], path: readonly number[]): CollectionItem | null {
+  let level: readonly CollectionItem[] = items;
+  let found: CollectionItem | null = null;
+  for (const index of path) {
+    found = level[index] ?? null;
+    if (found === null) {
+      return null;
+    }
+    level = found.kind === "folder" ? found.items : [];
+  }
+  return found;
+}
+
+const METHOD_BADGE_WIDTH = 6;
+
+/** Bruno's own method colours (GET green, POST orange, PUT blue, DELETE red); anything else (PATCH, OPTIONS, HEAD, ...) falls back to a neutral grey. */
+const METHOD_COLORS: Readonly<Record<string, Color>> = {
+  GET: { r: 56, g: 161, b: 105, a: 255 },
+  POST: { r: 221, g: 142, b: 42, a: 255 },
+  PUT: { r: 66, g: 133, b: 221, a: 255 },
+  DELETE: { r: 216, g: 76, b: 76, a: 255 },
+};
+const DEFAULT_METHOD_COLOR: Color = { r: 150, g: 150, b: 150, a: 255 };
+
+function plainText(text: string): StyledText {
+  return { spans: [{ text }] };
+}
+
+/** A request row's text: its method, coloured and padded as a left badge, then its name -- Bruno's own layout. */
+function requestText(request: RequestNode): StyledText {
+  const color = METHOD_COLORS[request.method] ?? DEFAULT_METHOD_COLOR;
+  return {
+    spans: [
+      { text: request.method.padEnd(METHOD_BADGE_WIDTH), fg: color, bold: true },
+      { text: ` ${request.name}` },
+    ],
+  };
+}
+
+const TREE_STYLE: TreeStyle = {
+  indent: 2,
+  show_chevrons: true,
+  chevron_expanded: "▾",
+  chevron_collapsed: "▸",
+};
+
+/** One flattened, visible `Tree` row alongside the real item and path it came from. */
+interface FlattenedRow {
+  item: CollectionItem;
+  path: number[];
+  row: TreeRow;
+}
+
+/**
+ * Flattens `items` into the rows a `Tree` paints, respecting `expandedPaths`
+ * -- except that a non-empty `filterText` overrides it: every folder on the
+ * path to a match (or that matches itself) is forced open, and only rows
+ * that match or lead to a match are kept at all. Every row's `path` is the
+ * child-index sequence into the real, unfiltered `items`, matching
+ * {@link findItemAtPath}.
+ */
+export function flattenTree(
+  items: readonly CollectionItem[],
+  filterText: string,
+  expandedPaths: ReadonlySet<string>,
+): FlattenedRow[] {
+  const needle = filterText.trim().toLowerCase();
+  const out: FlattenedRow[] = [];
+
+  function nameMatches(item: CollectionItem): boolean {
+    return needle === "" || item.name.toLowerCase().includes(needle);
+  }
+
+  function hasMatchingDescendant(item: CollectionItem): boolean {
+    return item.kind === "folder" && item.items.some((child) => nameMatches(child) || hasMatchingDescendant(child));
+  }
+
+  function walk(list: readonly CollectionItem[], path: number[], indent: number, ancestorMatched: boolean): void {
+    list.forEach((item, index) => {
+      const itemPath = [...path, index];
+      const selfMatches = nameMatches(item);
+      const visible = needle === "" || ancestorMatched || selfMatches || hasMatchingDescendant(item);
+      if (!visible) {
+        return;
+      }
+      if (item.kind === "folder") {
+        const forcedOpen = needle !== "" && (ancestorMatched || selfMatches || hasMatchingDescendant(item));
+        const isExpanded = forcedOpen || expandedPaths.has(pathKey(itemPath));
+        out.push({
+          item,
+          path: itemPath,
+          row: { path: itemPath, indent, is_expanded: isExpanded, text: plainText(item.name), badge: null },
+        });
+        if (isExpanded) {
+          walk(item.items, itemPath, indent + 1, ancestorMatched || selfMatches);
+        }
+        return;
+      }
+      const row: TreeRow =
+        item.kind === "error"
+          ? {
+              path: itemPath,
+              indent,
+              is_expanded: null,
+              text: plainText(`${item.name} — ${item.message}`),
+              decoration: "Error",
+              badge: null,
+            }
+          : { path: itemPath, indent, is_expanded: null, text: requestText(item), badge: null };
+      out.push({ item, path: itemPath, row });
+    });
+  }
+
+  walk(items, [], 0, false);
+  return out;
+}
+
+/** The `context_menu` overlay's items for a request row: Open (wired) plus Rename/Clone/Delete, disabled until this app has a rename/clone/delete flow. */
+export function buildContextMenuItems(): ContextMenuItem[] {
+  return [
+    { id: CONTEXT_MENU_OPEN_ID, label: plainText("Open") },
+    { id: CONTEXT_MENU_RENAME_ID, label: plainText("Rename"), disabled: true },
+    { id: CONTEXT_MENU_CLONE_ID, label: plainText("Clone"), disabled: true },
+    { id: CONTEXT_MENU_DELETE_ID, label: plainText("Delete"), disabled: true },
+  ];
+}
+
+/** Reads a `UiEvent::ContextMenuItemActivated`'s item id back out, or `null` for any other event. */
+export function readContextMenuItemId(event: unknown): string | null {
+  if (typeof event !== "object" || event === null) {
+    return null;
+  }
+  const activated = (event as Record<string, unknown>).ContextMenuItemActivated;
+  return typeof activated === "string" ? activated : null;
+}
+
+/** Builds the sidebar's content: the filter input over the collection tree. `src/app.ts` wraps this in a `SidebarPanel`. */
+export function renderSidebar(options: SidebarViewOptions): Node {
+  const flattened = flattenTree(options.items, options.filterText, options.expandedPaths);
+
+  function activate(path: number[]): void {
+    const item = findItemAtPath(options.items, path);
+    if (item === null) {
+      return;
+    }
+    if (item.kind === "folder") {
+      options.onToggleExpand(path);
+    } else if (item.kind === "request") {
+      options.onOpenRequest(item, path);
+    }
+  }
+
+  const tree = Tree(flattened.map((f) => f.row), {
+    id: SIDEBAR_TREE_ID,
+    style: TREE_STYLE,
+    onToggleExpand: (path: number[]) => options.onToggleExpand(path),
+    onActivate: (path: number[]) => activate(path),
+    onClick: (path: number[], button: MouseButton) => {
+      if (button === "Left") {
+        activate(path);
+      }
+    },
+    onContextMenu: (path: number[], position: Point) => {
+      const item = findItemAtPath(options.items, path);
+      if (item !== null && item.kind === "request") {
+        options.onContextMenuRequested(path, position, item);
+      }
+    },
+  });
+
+  const filterForm = Form(
+    [
+      TextInputField("Filter", options.filterText, {
+        id: SIDEBAR_FILTER_FIELD_ID,
+        placeholder: "Filter requests",
+        labelPosition: "Hidden",
+        onChange: options.onFilterChange,
+      }),
+    ],
+    { id: SIDEBAR_FILTER_FORM_ID, size: "content" },
+  );
+
+  return Column([filterForm, tree]);
+}

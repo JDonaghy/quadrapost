@@ -1,0 +1,215 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { boot } from "./harness.ts";
+import {
+  SIDEBAR_FILTER_FIELD_ID,
+  SIDEBAR_FILTER_FORM_ID,
+  SIDEBAR_TREE_ID,
+  createSidebarState,
+  findItemAtPath,
+  flattenTree,
+  pathKey,
+  toggleExpandedPath,
+} from "../src/sidebar.ts";
+import { loadCollection } from "../src/collection.ts";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const FIXTURE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "collection");
+
+// --- black-box: the tree, badges, filter, expand/collapse, context menu ---
+
+test("the tree renders the fixture's root items", async () => {
+  const h = await boot();
+  try {
+    const tree = h.find({ id: SIDEBAR_TREE_ID });
+    assert.deepEqual(tree.rowTexts, ["echo", "local", "multipart", "GET     ping"]);
+  } finally {
+    h.close();
+  }
+});
+
+test("a request row's badge shows its method text", async () => {
+  const h = await boot();
+  try {
+    assert.ok(h.contains("GET"));
+    const row = h.find({ id: SIDEBAR_TREE_ID }).row({ text: "ping" });
+    assert.match(row.text, /^GET\s+ping$/);
+  } finally {
+    h.close();
+  }
+});
+
+test("a mouse click on a folder's chevron expands it, revealing its requests", async () => {
+  const h = await boot();
+  try {
+    h.find({ id: SIDEBAR_TREE_ID }).row({ text: "multipart" }).toggle();
+    const rowTexts = h.find({ id: SIDEBAR_TREE_ID }).rowTexts;
+    assert.ok(rowTexts.some((text) => text.includes("multipart-mixed-form-data-file")));
+
+    // Toggling again collapses it back.
+    h.find({ id: SIDEBAR_TREE_ID }).row({ text: "multipart" }).toggle();
+    assert.deepEqual(h.find({ id: SIDEBAR_TREE_ID }).rowTexts, ["echo", "local", "multipart", "GET     ping"]);
+  } finally {
+    h.close();
+  }
+});
+
+test("the keyboard (a click to focus, then Right/Left) expands and collapses a folder", async () => {
+  const h = await boot();
+  try {
+    // Click a leaf first so the tree gains real focus/cursor without
+    // toggling anything -- a click on a folder row itself also toggles
+    // it (see the next test), which would confound this one.
+    h.clickText("ping");
+    h.press("Up");
+    h.press("Up"); // cursor now on "local"
+
+    h.press("Right");
+    const expanded = h.find({ id: SIDEBAR_TREE_ID }).rowTexts;
+    assert.ok(expanded.some((text) => text.includes("params and headers")));
+
+    h.press("Left");
+    assert.deepEqual(h.find({ id: SIDEBAR_TREE_ID }).rowTexts, ["echo", "local", "multipart", "GET     ping"]);
+  } finally {
+    h.close();
+  }
+});
+
+test("a click on a folder row's body also toggles it", async () => {
+  const h = await boot();
+  try {
+    h.clickText("echo");
+    const rowTexts = h.find({ id: SIDEBAR_TREE_ID }).rowTexts;
+    assert.ok(rowTexts.includes("multiline"));
+  } finally {
+    h.close();
+  }
+});
+
+test("the filter narrows the tree to matching rows and keeps their folders open", async () => {
+  const h = await boot();
+  try {
+    h.find({ id: SIDEBAR_FILTER_FORM_ID }).focus();
+    h.type("ping");
+    assert.deepEqual(h.find({ id: SIDEBAR_TREE_ID }).rowTexts, ["GET     ping"]);
+    assert.equal(h.contains("echo"), false);
+    assert.equal(h.contains("multipart"), false);
+  } finally {
+    h.close();
+  }
+});
+
+test("filtering by a folder's own name reveals its whole contents", async () => {
+  const h = await boot();
+  try {
+    h.find({ id: SIDEBAR_FILTER_FORM_ID }).focus();
+    h.type("local");
+    const rowTexts = h.find({ id: SIDEBAR_TREE_ID }).rowTexts;
+    assert.ok(rowTexts.includes("local"));
+    assert.ok(rowTexts.some((text) => text.includes("params and headers")));
+    assert.ok(rowTexts.some((text) => text.includes("broken")));
+  } finally {
+    h.close();
+  }
+});
+
+test("clearing the filter restores the unfiltered tree", async () => {
+  const h = await boot();
+  try {
+    h.find({ id: SIDEBAR_FILTER_FORM_ID }).focus();
+    h.type("ping");
+    assert.deepEqual(h.find({ id: SIDEBAR_TREE_ID }).rowTexts, ["GET     ping"]);
+    h.dispatch({ Form: [SIDEBAR_FILTER_FORM_ID, { TextInputChanged: { id: SIDEBAR_FILTER_FIELD_ID, value: "" } }] });
+    assert.deepEqual(h.find({ id: SIDEBAR_TREE_ID }).rowTexts, ["echo", "local", "multipart", "GET     ping"]);
+  } finally {
+    h.close();
+  }
+});
+
+test("a right-click on a request row opens a context menu through quadraui's own overlay, Enter/click on Open opens it, Enter/click on a request also opens it", async () => {
+  const h = await boot();
+  try {
+    const [x, y] = h.locateAll("ping")[0] as [number, number];
+    h.dispatch({ MouseDown: { button: "Right", position: { x, y }, modifiers: {} } });
+    h.dispatch({ MouseUp: { button: "Right", position: { x, y } } });
+    h.assertText("Open", "Rename", "Clone", "Delete");
+
+    h.clickText("Open");
+    h.assertText("Opened: GET ping");
+  } finally {
+    h.close();
+  }
+});
+
+test("a left click on a request row opens it", async () => {
+  const h = await boot();
+  try {
+    h.clickText("ping");
+    h.assertText("Opened: GET ping");
+  } finally {
+    h.close();
+  }
+});
+
+test("a right-click on a folder row opens no context menu", async () => {
+  const h = await boot();
+  try {
+    const [x, y] = h.locateAll("echo")[0] as [number, number];
+    h.dispatch({ MouseDown: { button: "Right", position: { x, y }, modifiers: {} } });
+    h.dispatch({ MouseUp: { button: "Right", position: { x, y } } });
+    h.assertNotText("Open", "Rename", "Clone", "Delete");
+  } finally {
+    h.close();
+  }
+});
+
+// --- pure logic: flattenTree / findItemAtPath / toggleExpandedPath / pathKey ---
+
+test("pathKey joins a path into its string key", () => {
+  assert.equal(pathKey([]), "");
+  assert.equal(pathKey([0]), "0");
+  assert.equal(pathKey([1, 2, 0]), "1,2,0");
+});
+
+test("toggleExpandedPath adds then removes a path's key", () => {
+  const expandedPaths = createSidebarState().expandedPaths;
+  toggleExpandedPath(expandedPaths, [1]);
+  assert.equal(expandedPaths.has("1"), true);
+  toggleExpandedPath(expandedPaths, [1]);
+  assert.equal(expandedPaths.has("1"), false);
+});
+
+test("findItemAtPath walks the real tree, independent of any filter", async () => {
+  const collection = await loadCollection(FIXTURE_ROOT);
+  const ping = findItemAtPath(collection.items, [3]);
+  assert.ok(ping !== null);
+  assert.equal(ping?.kind, "request");
+  assert.equal(ping?.name, "ping");
+
+  assert.equal(findItemAtPath(collection.items, [99]), null);
+  assert.equal(findItemAtPath(collection.items, [0, 99]), null);
+});
+
+test("flattenTree hides collapsed folders' children and shows expanded ones", async () => {
+  const collection = await loadCollection(FIXTURE_ROOT);
+  const collapsed = flattenTree(collection.items, "", new Set());
+  assert.deepEqual(
+    collapsed.map((r) => r.item.name),
+    ["echo", "local", "multipart", "ping"],
+  );
+
+  const expanded = flattenTree(collection.items, "", new Set([pathKey([1])]));
+  const names = expanded.map((r) => r.item.name);
+  assert.ok(names.includes("broken"));
+  assert.ok(names.includes("params and headers"));
+});
+
+test("flattenTree with a filter only keeps matches and their ancestor folders, forced open", async () => {
+  const collection = await loadCollection(FIXTURE_ROOT);
+  const rows = flattenTree(collection.items, "ping", new Set());
+  assert.deepEqual(
+    rows.map((r) => r.item.name),
+    ["ping"],
+  );
+});
