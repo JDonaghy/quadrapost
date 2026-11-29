@@ -1,0 +1,23 @@
+{
+  "name": "quadrapost",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A quadraui recreation of Bruno's main screen.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc --noEmit --strict",
+    "test": "node --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@quadraui/node": "^0.12.0",
+    "@usebruno/lang": "^0.42.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}
