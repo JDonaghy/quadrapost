@@ -20,7 +20,6 @@ import {
 import {
   activateRelative,
   activateTab,
-  closeActiveTab,
   closeTab,
   openTab,
   readKeyPressed,
@@ -60,6 +59,19 @@ export function createApp(options: CreateAppOptions): App {
 
   function openContextMenu(position: Point): void {
     appInstance.actions.showOverlay("context_menu", { items: buildContextMenuItems() }, position);
+  }
+
+  /**
+   * The one way a tab ever closes: drops it from the tab strip and its
+   * `RequestPaneTabState` together, so a later `openTab` for the same
+   * request starts from `request.url`/`request.method` again instead of
+   * resurrecting stale Params/Headers/Body edits. Both the tab strip's own
+   * `onClose` and `Ctrl+W` (`onEvent`'s `shortcut === "close"` branch) call
+   * this instead of `closeTab` directly.
+   */
+  function closeTabAndPane(id: string): void {
+    closeTab(state.tabs, id);
+    removeRequestPaneTab(state.requestPane, id);
   }
 
   /**
@@ -120,10 +132,7 @@ export function createApp(options: CreateAppOptions): App {
     const sidebar = SidebarPanel(sidebarContent, { id: "sidebar" });
     const main = renderTabs(state.tabs, {
       onActivate: (id) => activateTab(state.tabs, id),
-      onClose: (id) => {
-        closeTab(state.tabs, id);
-        removeRequestPaneTab(state.requestPane, id);
-      },
+      onClose: (id) => closeTabAndPane(id),
       renderContent: (tab) => {
         const requestBar = renderRequestBar(tab, state.collection.environments, state.env, {
           onMethodChange: (id, method) => setTabMethod(state.tabs, id, method),
@@ -211,7 +220,9 @@ export function createApp(options: CreateAppOptions): App {
     } else if (shortcut === "previous") {
       activateRelative(state.tabs, -1);
     } else if (shortcut === "close") {
-      closeActiveTab(state.tabs);
+      if (state.tabs.activeId !== null) {
+        closeTabAndPane(state.tabs.activeId);
+      }
     } else if (isSendShortcut(parsedKey) && state.tabs.activeId !== null) {
       handleSend(state.tabs.activeId);
     }
