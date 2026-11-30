@@ -41,6 +41,8 @@ export interface RequestPaneTabState {
   headersGrid: KvGridState;
   body: RequestBody;
   bodyFieldsGrid: KvGridState;
+  /** The JSON body `Editor`'s own cursor, an absolute character offset into `body.content` -- `src/app.ts`'s own `onEvent` round trip of `body_editor.ts`'s `applyJsonEditorKey`. Meaningless (and never read) outside `body.mode === "json"`. */
+  bodyEditorCursor: number;
 }
 
 /** Every open tab's own {@link RequestPaneTabState}, keyed by `OpenTab.id`. */
@@ -60,6 +62,7 @@ function freshTabState(request: RequestNode): RequestPaneTabState {
     headersGrid: createKvGridState(),
     body: { ...request.body },
     bodyFieldsGrid: createKvGridState(),
+    bodyEditorCursor: 0,
   };
 }
 
@@ -232,6 +235,7 @@ export function renderRequestPane(tabId: string, pane: RequestPaneTabState, call
           : kind === "body"
             ? renderBodyEditor(pane.body, bodyIdPrefix(tabId), {
                 fieldsGridState: pane.bodyFieldsGrid,
+                jsonCursorOffset: pane.bodyEditorCursor,
                 onModeChange: callbacks.onBodyModeChange,
                 onContentChange: callbacks.onBodyContentChange,
                 onFieldsChange: callbacks.onBodyFieldsChange,

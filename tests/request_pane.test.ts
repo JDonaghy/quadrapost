@@ -44,6 +44,12 @@ function gridCells(h: Awaited<ReturnType<typeof boot>>, gridId: string): { text:
   return h.find({ id: gridId }).get("cells") as { text: string }[][];
 }
 
+/** A JSON body `Editor`'s own rendered text -- its descriptor paints one row per buffer line as `lines[].raw_text`, never a plain `"value"`/`"text"` field a `Widget.textOf` could read directly. */
+function editorText(h: Awaited<ReturnType<typeof boot>>, id: string): string {
+  const lines = h.find({ id }).get("lines") as { raw_text: string }[];
+  return lines.map((line) => line.raw_text).join("\n");
+}
+
 function tabTitles(h: Awaited<ReturnType<typeof boot>>, tabId: string): string[] {
   return h.find({ id: subTabsId(tabId) }).tabs.map((tab) => tab.title);
 }
@@ -168,7 +174,7 @@ test("switching the Body mode swaps the editor, keeping a text mode's own conten
     openSubTab(h, ECHO_JSON_TAB_ID, "body");
     const prefix = bodyIdPrefix(ECHO_JSON_TAB_ID);
 
-    assert.ok(h.find({ id: contentFieldId(prefix) }).textOf("value").includes("hello"));
+    assert.ok(editorText(h, contentFieldId(prefix)).includes("hello"));
 
     const modeId = modeSelectId(prefix);
     h.dispatch({ Form: [modeId, { DropdownChanged: { id: modeId, selected_idx: 4 } } ] }); // "Form URL Encoded"
@@ -176,7 +182,7 @@ test("switching the Body mode swaps the editor, keeping a text mode's own conten
     assert.equal(h.exists({ id: contentFieldId(prefix) }), false);
 
     h.dispatch({ Form: [modeId, { DropdownChanged: { id: modeId, selected_idx: 1 } } ] }); // back to "JSON"
-    assert.ok(h.find({ id: contentFieldId(prefix) }).textOf("value").includes("hello"));
+    assert.ok(editorText(h, contentFieldId(prefix)).includes("hello"));
   } finally {
     h.close();
   }
@@ -190,10 +196,23 @@ test("editing the JSON body's multi-line content persists across a re-render", a
     openSubTab(h, ECHO_JSON_TAB_ID, "body");
     const fieldId = contentFieldId(bodyIdPrefix(ECHO_JSON_TAB_ID));
 
-    const next = '{\n  "hello": "bruno",\n  "extra": true\n}';
-    h.dispatch({ Form: [fieldId, { TextInputChanged: { id: fieldId, value: next } } ] });
+    // `Editor` leaves every key unconsumed (`body_editor.ts`'s own doc) --
+    // typing into it, once it holds focus, is this same plain top-level
+    // `KeyPressed` `h.type` already sends with nothing focus-scoped about
+    // it, exactly the shape `src/app.ts`'s own `onEvent` reads.
+    h.focus(fieldId);
+    h.type('"extra":true,');
 
-    assert.equal(h.find({ id: fieldId }).get("value"), next);
+    const edited = editorText(h, fieldId);
+    assert.ok(edited.startsWith('"extra":true,'));
+    assert.ok(edited.includes("hello"));
+
+    // Switching sub-tabs and back rebuilds this editor's own node from
+    // scratch -- the edit above must still be there, not reset to the
+    // fixture's own unedited body.
+    openSubTab(h, ECHO_JSON_TAB_ID, "params");
+    openSubTab(h, ECHO_JSON_TAB_ID, "body");
+    assert.equal(editorText(h, fieldId), edited);
   } finally {
     h.close();
   }

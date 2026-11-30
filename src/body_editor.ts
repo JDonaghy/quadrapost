@@ -1,32 +1,39 @@
 /**
  * The Body sub-tab: a mode selector, then whichever editor that mode needs
- * -- a multi-line `TextArea` for JSON/Text/XML, {@link renderKvTable} for
- * Form URL Encoded (the same key/value grid Params/Headers use), or a
- * plain notice for No Body. `request_pane.ts` owns which sub-tab is
- * showing; this module only builds the Body one's own content.
+ * -- `@quadraui/node/app`'s `Editor` with live JSON syntax highlighting for
+ * the `json` mode, a plain multi-line `TextArea` for Text/XML/SPARQL/
+ * GraphQL, {@link renderKvTable} for Form URL Encoded (the same key/value
+ * grid Params/Headers use), or a plain notice for No Body. `request_pane.ts`
+ * owns which sub-tab is showing; this module only builds the Body one's own
+ * content.
  *
- * Bruno highlights JSON syntax inside its body editor (CodeMirror,
- * underneath) while the user is still typing into the same widget.
- * `@quadraui/node/app` does now build an `Editor` node (`nodes.d.ts`'s own
- * `EditorOptions`/`Editor`), and it does take per-line syntax-highlight
- * spans -- but its own doc is explicit that "the `Editor` kind does not
- * edit its buffer": the wire-level `EditorEvent` union is only `Pointer`/
- * `Scrollbar`/`Wheel` (`wire.d.ts`), with no keystroke/text-change variant
- * at all, unlike `CellGrid`'s own rich `CellEditStarted`/`Changed`/
- * `Committed` set. It is a read-mostly viewport (bracket/diagnostic/git
- * gutters, folds -- built for a code *viewer*, not an input), so it cannot
- * stand in for this editor's actual typing surface without this app
- * hand-rolling character-by-character insert/delete/cursor-move logic
- * itself, which is squarely the text-input handling a widget should
- * provide, not app code. A plain `TextArea` -- genuinely multi-line and
- * editable, just not highlighted -- stays this editor's honest surface.
- * Reported upstream; see this issue's closing notes.
+ * `Editor`'s own doc (`app/nodes.d.ts`) is explicit that "the `Editor` kind
+ * does not edit its buffer": its wire-level `EditorEvent` union is only
+ * `Pointer`/`Scrollbar`/`Wheel` (`wire.d.ts`), with no keystroke/text-change
+ * variant of its own. What it *does* do -- confirmed by quadraui-node's own
+ * `tests/app_cellgrid_editor.test.ts` "leaves keys unconsumed" case -- is
+ * leave every key alone: while it holds focus, each keystroke still reaches
+ * `AppOptions.onEvent` as a plain top-level `KeyPressed`, exactly like a key
+ * with no focused widget at all. `src/app.ts`'s own `onEvent` reads
+ * `appInstance._focusedId` to notice that focus is this tab's own JSON
+ * `Editor`, hands the key to {@link applyJsonEditorKey} below, and writes
+ * the result's `content`/`cursorOffset` back into this tab's
+ * `RequestPaneTabState` -- the same "app owns the buffer, widget just
+ * paints it" round trip `CellGrid`'s own `cursor`/`editing` state already
+ * follows elsewhere in this app. This module owns the buffer-editing and
+ * JSON-highlighting logic; `app.ts` owns wiring it to a keystroke.
+ *
+ * `Editor` has no `placeholder` of its own (unlike `TextArea`), so an empty
+ * JSON body just renders empty rather than showing a `"{}"` hint the way
+ * this editor's Text/XML modes still do via `TextArea`.
  */
-import { Column, Select, Text, TextArea } from "@quadraui/node/app";
-import type { Node } from "@quadraui/node/app";
+import { Column, Editor, Select, Text, TextArea } from "@quadraui/node/app";
+import type { EditorPos, Node } from "@quadraui/node/app";
+import type { EditorStyledSpan, Style } from "@quadraui/node/wire";
 import type { BodyMode, KeyValuePair, RequestBody } from "./model.ts";
 import { renderKvTable } from "./kv_table.ts";
 import type { KvGridState } from "./kv_table.ts";
+import type { ParsedKeyPress } from "./tabs.ts";
 
 /** The modes this editor's own selector offers, in Bruno's own dropdown order. A request already set to a mode outside this list (`multipartForm`/`file`/`sparql`/`graphql` -- every one still loadable from a real `.bru` file) keeps that mode and its own content/fields rendered below; the selector just grows one extra entry for it so nothing is silently switched away. */
 const BODY_MODE_CHOICES: ReadonlyArray<{ label: string; mode: BodyMode }> = [
@@ -39,6 +46,8 @@ const BODY_MODE_CHOICES: ReadonlyArray<{ label: string; mode: BodyMode }> = [
 
 /** The body modes whose content is free text, edited in the `TextArea`. */
 const CONTENT_MODES: ReadonlySet<BodyMode> = new Set(["json", "text", "xml", "sparql", "graphql"]);
+/** The free-text modes that stay on the plain, unstyled `TextArea` -- every {@link CONTENT_MODES} entry except `json`, which gets the highlighted `Editor` instead. */
+const PLAIN_TEXT_MODES: ReadonlySet<BodyMode> = new Set(["text", "xml", "sparql", "graphql"]);
 /** The body modes whose content is a key/value row list, edited with {@link renderKvTable}. */
 const FIELDS_MODES: ReadonlySet<BodyMode> = new Set(["formUrlEncoded", "multipartForm", "file"]);
 
@@ -90,10 +99,182 @@ export function setBodyMode(body: RequestBody, mode: BodyMode): RequestBody {
 
 export interface BodyEditorCallbacks {
   fieldsGridState: KvGridState;
+  /** The JSON `Editor`'s own cursor, as an absolute character offset into `body.content` -- `src/app.ts`'s own round trip of {@link applyJsonEditorKey}'s result. Ignored for every other mode. */
+  jsonCursorOffset: number;
   onModeChange(mode: BodyMode): void;
   onContentChange(content: string): void;
   onFieldsChange(fields: KeyValuePair[]): void;
   onFieldsGridStateChange(next: KvGridState): void;
+}
+
+// --- JSON syntax highlighting -----------------------------------------
+
+/** This editor's own JSON token colours -- exported so a test can assert a given span is styled as the kind of token it actually is, not just that some span is there. */
+export const JSON_KEY_STYLE: Style = { fg: { r: 156, g: 220, b: 254, a: 255 }, font_scale: 1 };
+export const JSON_STRING_STYLE: Style = { fg: { r: 206, g: 145, b: 120, a: 255 }, font_scale: 1 };
+export const JSON_NUMBER_STYLE: Style = { fg: { r: 181, g: 206, b: 168, a: 255 }, font_scale: 1 };
+export const JSON_PUNCTUATION_STYLE: Style = { fg: { r: 212, g: 212, b: 212, a: 255 }, font_scale: 1 };
+
+const JSON_NUMBER_PATTERN = /^-?\d+(\.\d+)?([eE][+-]?\d+)?/;
+const JSON_PUNCTUATION_CHARS = "{}[]:,";
+
+function byteLength(text: string): number {
+  return Buffer.byteLength(text, "utf8");
+}
+
+/**
+ * One line's own highlight spans: a `"key":` string styled apart from an
+ * ordinary string value (peeking past the closing quote, skipping
+ * whitespace, for a following `:`), a number, and `{}[]:,` punctuation.
+ * Byte, not character, offsets -- `EditorStyledSpan`'s own doc -- so a
+ * multi-byte character earlier on the line doesn't shift every span after
+ * it. A string is never treated as spanning a `\n`: this tokenizes one
+ * already-split line at a time, same as a real `.bru` body ever written by
+ * hand or by this editor.
+ */
+function tokenizeJsonLine(line: string): EditorStyledSpan[] {
+  const spans: EditorStyledSpan[] = [];
+  const len = line.length;
+  let i = 0;
+  const pushSpan = (startChar: number, endChar: number, style: Style): void => {
+    spans.push({
+      start_byte: byteLength(line.slice(0, startChar)),
+      end_byte: byteLength(line.slice(0, endChar)),
+      style,
+    });
+  };
+  while (i < len) {
+    const ch = line[i];
+    if (ch === " " || ch === "\t") {
+      i++;
+      continue;
+    }
+    if (ch === "\"") {
+      const start = i;
+      i++;
+      while (i < len && line[i] !== "\"") {
+        if (line[i] === "\\") {
+          i++;
+        }
+        i++;
+      }
+      if (i < len) {
+        i++; // the closing quote
+      }
+      let j = i;
+      while (j < len && (line[j] === " " || line[j] === "\t")) {
+        j++;
+      }
+      pushSpan(start, i, line[j] === ":" ? JSON_KEY_STYLE : JSON_STRING_STYLE);
+      continue;
+    }
+    if (ch === "-" || (ch >= "0" && ch <= "9")) {
+      const match = JSON_NUMBER_PATTERN.exec(line.slice(i));
+      if (match !== null && match[0].length > 0) {
+        pushSpan(i, i + match[0].length, JSON_NUMBER_STYLE);
+        i += match[0].length;
+        continue;
+      }
+    }
+    if (ch !== undefined && JSON_PUNCTUATION_CHARS.includes(ch)) {
+      pushSpan(i, i + 1, JSON_PUNCTUATION_STYLE);
+      i++;
+      continue;
+    }
+    i++;
+  }
+  return spans;
+}
+
+/** `content`'s own per-line highlight spans, keys/strings/numbers/punctuation -- the `Editor` node's own `highlights` option. */
+export function jsonHighlights(content: string): EditorStyledSpan[][] {
+  return content.split("\n").map(tokenizeJsonLine);
+}
+
+// --- buffer-cursor conversion and editing ------------------------------
+
+function splitLines(content: string): string[] {
+  return content.split("\n");
+}
+
+/** `offset` (an absolute character index into `content`) as the `Editor` node's own `{line, col}` cursor, clamped to `content`'s own bounds. */
+export function offsetToEditorPos(content: string, offset: number): EditorPos {
+  const clamped = Math.max(0, Math.min(offset, content.length));
+  const before = splitLines(content.slice(0, clamped));
+  const line = before.length - 1;
+  return { line, col: before[line]?.length ?? 0 };
+}
+
+function editorPosToOffset(content: string, pos: EditorPos): number {
+  const lines = splitLines(content);
+  const line = Math.max(0, Math.min(pos.line, lines.length - 1));
+  let offset = 0;
+  for (let i = 0; i < line; i++) {
+    offset += (lines[i]?.length ?? 0) + 1; // +1 for the `\n` this line's own length doesn't count.
+  }
+  const lineLength = lines[line]?.length ?? 0;
+  return offset + Math.max(0, Math.min(pos.col, lineLength));
+}
+
+/** The edit {@link applyJsonEditorKey} made: the buffer afterwards, and where its own cursor now sits. */
+export interface JsonEditorEdit {
+  content: string;
+  cursorOffset: number;
+}
+
+/**
+ * Applies one unconsumed keystroke from the focused JSON `Editor` to its
+ * buffer -- the character-by-character insert/delete/newline and the
+ * arrow/Home/End/Tab cursor moves this editor must own itself, `Editor`
+ * being, by design, a read-mostly viewport (this module's own doc). `null`
+ * for a key this editor leaves alone entirely -- a Ctrl/Cmd combo (so
+ * `src/app.ts`'s own shortcuts, Ctrl+Enter Send included, still see it), or
+ * a named key with no text-editing meaning here (Escape, PageUp, ...) --
+ * so the caller's own fallback handling still runs for it.
+ */
+export function applyJsonEditorKey(content: string, cursorOffset: number, key: ParsedKeyPress): JsonEditorEdit | null {
+  if (key.ctrl || key.cmd) {
+    return null;
+  }
+  const offset = Math.max(0, Math.min(cursorOffset, content.length));
+  switch (key.key) {
+    case "Backspace":
+      return offset === 0 ? null : { content: content.slice(0, offset - 1) + content.slice(offset), cursorOffset: offset - 1 };
+    case "Delete":
+      return offset >= content.length ? null : { content: content.slice(0, offset) + content.slice(offset + 1), cursorOffset: offset };
+    case "Enter":
+      return { content: `${content.slice(0, offset)}\n${content.slice(offset)}`, cursorOffset: offset + 1 };
+    case "Tab":
+      return { content: `${content.slice(0, offset)}  ${content.slice(offset)}`, cursorOffset: offset + 2 };
+    case "Left":
+      return { content, cursorOffset: Math.max(0, offset - 1) };
+    case "Right":
+      return { content, cursorOffset: Math.min(content.length, offset + 1) };
+    case "Up": {
+      const pos = offsetToEditorPos(content, offset);
+      return { content, cursorOffset: editorPosToOffset(content, { line: pos.line - 1, col: pos.col }) };
+    }
+    case "Down": {
+      const pos = offsetToEditorPos(content, offset);
+      return { content, cursorOffset: editorPosToOffset(content, { line: pos.line + 1, col: pos.col }) };
+    }
+    case "Home": {
+      const pos = offsetToEditorPos(content, offset);
+      return { content, cursorOffset: editorPosToOffset(content, { line: pos.line, col: 0 }) };
+    }
+    case "End": {
+      const pos = offsetToEditorPos(content, offset);
+      const lineLength = splitLines(content)[pos.line]?.length ?? 0;
+      return { content, cursorOffset: editorPosToOffset(content, { line: pos.line, col: lineLength }) };
+    }
+    default:
+      // A `Char` key is exactly one character (`tabs.ts`'s own `keyText`
+      // doc); every other named key (`F1`, `Insert`, ...) is longer and has
+      // no text-editing meaning here.
+      return [...key.key].length === 1
+        ? { content: content.slice(0, offset) + key.key + content.slice(offset), cursorOffset: offset + 1 }
+        : null;
+  }
 }
 
 /** Builds the Body sub-tab's own content: the mode selector, then that mode's editor. */
@@ -126,10 +307,17 @@ export function renderBodyEditor(body: RequestBody, idPrefix: string, callbacks:
       onGridStateChange: callbacks.onFieldsGridStateChange,
       onChange: callbacks.onFieldsChange,
     });
-  } else if (CONTENT_MODES.has(body.mode)) {
+  } else if (body.mode === "json") {
+    const content = body.content ?? "";
+    editor = Editor(content, {
+      id: contentFieldId(idPrefix),
+      highlights: jsonHighlights(content),
+      cursor: offsetToEditorPos(content, callbacks.jsonCursorOffset),
+      size: "1fr",
+    });
+  } else if (PLAIN_TEXT_MODES.has(body.mode)) {
     editor = TextArea(body.content ?? "", {
       id: contentFieldId(idPrefix),
-      placeholder: body.mode === "json" ? "{}" : undefined,
       onChange: callbacks.onContentChange,
       size: "1fr",
     });
