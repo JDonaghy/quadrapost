@@ -1,7 +1,7 @@
 import { App, Column, SidebarPanel, Split } from "@quadraui/node/app";
 import type { Renderable } from "@quadraui/node/app";
 import type { Point } from "@quadraui/node/wire";
-import { applyJsonEditorKey, contentFieldId } from "./body_editor.ts";
+import { applyJsonEditorKey, contentFieldId, offsetToEditorPos, scrollToKeepLineVisible } from "./body_editor.ts";
 import { autoSelectedEnvironmentIndex, setActiveEnvironmentByIndex, unresolvedVariableNames, unresolvedVariablesMessage } from "./env.ts";
 import { sendRequest } from "./http.ts";
 import { SHELL_SPLIT_ID, renderMainSplit, renderOrientationToggle, toggleResponseOrientation } from "./layout.ts";
@@ -303,6 +303,9 @@ export function createApp(options: CreateAppOptions): App {
           onBodyFieldsGridStateChange: (next) => {
             pane.bodyFieldsGrid = next;
           },
+          onBodyScrollTopChange: (scrollTop) => {
+            pane.bodyEditorScrollTop = scrollTop;
+          },
           onSubTabChange: (subTab) => {
             pane.activeSubTab = subTab;
           },
@@ -375,6 +378,8 @@ export function createApp(options: CreateAppOptions): App {
         if (edit !== null) {
           pane.body = { ...pane.body, content: edit.content };
           pane.bodyEditorCursor = edit.cursorOffset;
+          const cursorLine = offsetToEditorPos(edit.content, edit.cursorOffset).line;
+          pane.bodyEditorScrollTop = scrollToKeepLineVisible(pane.bodyEditorScrollTop, cursorLine);
           return;
         }
       }

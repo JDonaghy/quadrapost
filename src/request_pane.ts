@@ -43,6 +43,8 @@ export interface RequestPaneTabState {
   bodyFieldsGrid: KvGridState;
   /** The JSON body `Editor`'s own cursor, an absolute character offset into `body.content` -- `src/app.ts`'s own `onEvent` round trip of `body_editor.ts`'s `applyJsonEditorKey`. Meaningless (and never read) outside `body.mode === "json"`. */
   bodyEditorCursor: number;
+  /** The JSON body `Editor`'s own `scrollTop` -- `src/app.ts`'s own round trip of `body_editor.ts`'s `scrollToKeepLineVisible`/`clampScrollTop`, kept alongside `bodyEditorCursor` for the same reason. Meaningless (and never read) outside `body.mode === "json"`. */
+  bodyEditorScrollTop: number;
 }
 
 /** Every open tab's own {@link RequestPaneTabState}, keyed by `OpenTab.id`. */
@@ -63,6 +65,7 @@ function freshTabState(request: RequestNode): RequestPaneTabState {
     body: { ...request.body },
     bodyFieldsGrid: createKvGridState(),
     bodyEditorCursor: 0,
+    bodyEditorScrollTop: 0,
   };
 }
 
@@ -210,6 +213,8 @@ export interface RequestPaneCallbacks {
   onSubTabChange(subTab: SubTabKind): void;
   /** Escape cancelling a Params/Headers cell's in-progress edit -- `kv_table.ts`'s own `onBlurRequested` doc explains why that grid needs this on top of reverting the text. */
   onBlurRequested(): void;
+  /** A wheel or scrollbar gesture over the JSON body `Editor` moving its `scrollTop` -- see {@link BodyEditorCallbacks.onScrollTopChange}. */
+  onBodyScrollTopChange(scrollTop: number): void;
 }
 
 /** Builds the sub-tab strip -- Params/Body/Headers/Auth, each with its own content already built -- for one open tab. */
@@ -236,10 +241,12 @@ export function renderRequestPane(tabId: string, pane: RequestPaneTabState, call
             ? renderBodyEditor(pane.body, bodyIdPrefix(tabId), {
                 fieldsGridState: pane.bodyFieldsGrid,
                 jsonCursorOffset: pane.bodyEditorCursor,
+                jsonScrollTop: pane.bodyEditorScrollTop,
                 onModeChange: callbacks.onBodyModeChange,
                 onContentChange: callbacks.onBodyContentChange,
                 onFieldsChange: callbacks.onBodyFieldsChange,
                 onFieldsGridStateChange: callbacks.onBodyFieldsGridStateChange,
+                onScrollTopChange: callbacks.onBodyScrollTopChange,
               })
             : Text(AUTH_PLACEHOLDER_TEXT);
     return Tab(content, { title: subTabTitle(kind, pane), id: subTabContentId(tabId, kind), closable: false });

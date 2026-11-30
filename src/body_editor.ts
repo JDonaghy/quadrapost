@@ -26,10 +26,23 @@
  * `Editor` has no `placeholder` of its own (unlike `TextArea`), so an empty
  * JSON body just renders empty rather than showing a `"{}"` hint the way
  * this editor's Text/XML modes still do via `TextArea`.
+ *
+ * `Editor` is, by its own doc, a viewport the app must scroll itself:
+ * `scrollTop` "defaults to 0" and "the app moves `cursor`/`scrollTop` in
+ * response" to a gesture. There is no way for this module to learn how
+ * many rows that viewport actually painted, though -- its wire descriptor
+ * (`EditorLine[]`) is never clipped to one, and `rect` (the one field that
+ * might have said so) comes back zeroed under the TUI backend this app
+ * runs against by default (confirmed empirically; `nodes.d.ts`'s own doc
+ * already says only GTK/Win-GUI honour it). {@link JSON_EDITOR_ASSUMED_VISIBLE_ROWS}
+ * is this module's own stand-in for that missing number -- a quadraui
+ * gap, not a bug here: a real Body pane taller or shorter than the guess
+ * only ever means this editor scrolls a little early or late, never that
+ * it edits the wrong line.
  */
 import { Column, Editor, Select, Text, TextArea } from "@quadraui/node/app";
 import type { EditorPos, Node } from "@quadraui/node/app";
-import type { EditorStyledSpan, Style } from "@quadraui/node/wire";
+import type { EditorStyledSpan, ScrollAxis, Style } from "@quadraui/node/wire";
 import type { BodyMode, KeyValuePair, RequestBody } from "./model.ts";
 import { renderKvTable } from "./kv_table.ts";
 import type { KvGridState } from "./kv_table.ts";
@@ -101,10 +114,14 @@ export interface BodyEditorCallbacks {
   fieldsGridState: KvGridState;
   /** The JSON `Editor`'s own cursor, as an absolute character offset into `body.content` -- `src/app.ts`'s own round trip of {@link applyJsonEditorKey}'s result. Ignored for every other mode. */
   jsonCursorOffset: number;
+  /** The JSON `Editor`'s own `scrollTop` -- the first buffer line painted, round-tripped by `src/app.ts` the same way `jsonCursorOffset` is. Ignored for every other mode. */
+  jsonScrollTop: number;
   onModeChange(mode: BodyMode): void;
   onContentChange(content: string): void;
   onFieldsChange(fields: KeyValuePair[]): void;
   onFieldsGridStateChange(next: KvGridState): void;
+  /** Fires when a wheel or scrollbar gesture over the JSON `Editor` should move `jsonScrollTop` -- a {@link clampScrollTop}-ed value, ready to write straight back. */
+  onScrollTopChange(scrollTop: number): void;
 }
 
 // --- JSON syntax highlighting -----------------------------------------
@@ -123,6 +140,33 @@ function byteLength(text: string): number {
 }
 
 /**
+ * `line`'s own UTF-16-index -> byte-offset table, `line.length + 1` entries
+ * (one past the last code unit, for an end-of-line span) -- one running
+ * total, built by code point (so a surrogate pair is measured once, as the
+ * one character it encodes, not as two lone, invalid halves), rather than
+ * `tokenizeJsonLine` re-measuring `line.slice(0, i)` from scratch for every
+ * span it pushes.
+ */
+function lineByteOffsets(line: string): number[] {
+  const offsets: number[] = [0];
+  let total = 0;
+  for (const ch of line) {
+    total += byteLength(ch);
+    offsets.push(total);
+    if (ch.length === 2) {
+      // A surrogate pair occupies two UTF-16 code units; `i`'s own index
+      // into `line` (and so every `startChar`/`endChar` a span ever uses)
+      // steps over both, but a span boundary never falls between them --
+      // `tokenizeJsonLine` only starts/ends a span at a quote, digit or
+      // `{}[]:,`, all single-unit ASCII -- so the skipped index's own
+      // offset is never actually read.
+      offsets.push(total);
+    }
+  }
+  return offsets;
+}
+
+/**
  * One line's own highlight spans: a `"key":` string styled apart from an
  * ordinary string value (peeking past the closing quote, skipping
  * whitespace, for a following `:`), a number, and `{}[]:,` punctuation.
@@ -135,11 +179,12 @@ function byteLength(text: string): number {
 function tokenizeJsonLine(line: string): EditorStyledSpan[] {
   const spans: EditorStyledSpan[] = [];
   const len = line.length;
+  const byteOffsets = lineByteOffsets(line);
   let i = 0;
   const pushSpan = (startChar: number, endChar: number, style: Style): void => {
     spans.push({
-      start_byte: byteLength(line.slice(0, startChar)),
-      end_byte: byteLength(line.slice(0, endChar)),
+      start_byte: byteOffsets[startChar] ?? 0,
+      end_byte: byteOffsets[endChar] ?? 0,
       style,
     });
   };
@@ -195,6 +240,37 @@ export function jsonHighlights(content: string): EditorStyledSpan[][] {
 
 function splitLines(content: string): string[] {
   return content.split("\n");
+}
+
+/**
+ * This editor's own assumed visible row count -- see this module's own doc
+ * for why it's a guess rather than a real measurement. Exported so a test
+ * can drive a buffer past exactly this many lines and know it should have
+ * scrolled.
+ */
+export const JSON_EDITOR_ASSUMED_VISIBLE_ROWS = 20;
+
+/** `scrollTop` clamped to `content`'s own line count -- never negative, never past its last line. */
+export function clampScrollTop(scrollTop: number, content: string): number {
+  const lastLine = Math.max(0, splitLines(content).length - 1);
+  return Math.max(0, Math.min(scrollTop, lastLine));
+}
+
+/**
+ * `scrollTop`, moved just enough to keep `cursorLine` inside the assumed
+ * visible window -- up immediately when the cursor moves above it (exact:
+ * `Editor` always paints from `scrollTop` on, so there's nothing to guess
+ * there), or down by just enough when it moves past the assumed bottom
+ * row. Already in view, `scrollTop` comes back unchanged.
+ */
+export function scrollToKeepLineVisible(scrollTop: number, cursorLine: number, visibleRows: number = JSON_EDITOR_ASSUMED_VISIBLE_ROWS): number {
+  if (cursorLine < scrollTop) {
+    return cursorLine;
+  }
+  if (cursorLine >= scrollTop + visibleRows) {
+    return cursorLine - visibleRows + 1;
+  }
+  return scrollTop;
 }
 
 /** `offset` (an absolute character index into `content`) as the `Editor` node's own `{line, col}` cursor, clamped to `content`'s own bounds. */
@@ -313,7 +389,21 @@ export function renderBodyEditor(body: RequestBody, idPrefix: string, callbacks:
       id: contentFieldId(idPrefix),
       highlights: jsonHighlights(content),
       cursor: offsetToEditorPos(content, callbacks.jsonCursorOffset),
+      scrollTop: callbacks.jsonScrollTop,
       size: "1fr",
+      // `ScrollDelta`'s own doc (`wire.d.ts`): "positive y = scroll up
+      // (toward the top of content)" -- so a positive `dy` here moves
+      // `scrollTop` down the buffer (toward line 0), same sign convention
+      // this editor's own wheel shares.
+      onWheel: (_dx, dy) => {
+        callbacks.onScrollTopChange(clampScrollTop(callbacks.jsonScrollTop - dy, content));
+      },
+      onScrollbar: (axis: ScrollAxis, fraction) => {
+        if (axis !== "Vertical") {
+          return;
+        }
+        callbacks.onScrollTopChange(clampScrollTop(Math.round(fraction * splitLines(content).length), content));
+      },
     });
   } else if (PLAIN_TEXT_MODES.has(body.mode)) {
     editor = TextArea(body.content ?? "", {

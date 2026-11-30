@@ -3,14 +3,17 @@ import assert from "node:assert/strict";
 import { boot } from "./harness.ts";
 import type { Harness } from "./harness.ts";
 import {
+  JSON_EDITOR_ASSUMED_VISIBLE_ROWS,
   JSON_KEY_STYLE,
   JSON_NUMBER_STYLE,
   JSON_PUNCTUATION_STYLE,
   JSON_STRING_STYLE,
   applyJsonEditorKey,
+  clampScrollTop,
   contentFieldId,
   jsonHighlights,
   offsetToEditorPos,
+  scrollToKeepLineVisible,
 } from "../src/body_editor.ts";
 import { bodyIdPrefix, subTabsId } from "../src/request_pane.ts";
 
@@ -123,6 +126,116 @@ test("typing in the JSON Editor leaves a Ctrl shortcut (Ctrl+Enter Send) alone",
   }
 });
 
+test("typing past the assumed visible rows scrolls the Editor to keep the cursor's line in view", async () => {
+  const h = await bootWide();
+  try {
+    const fieldId = openEchoJsonBody(h);
+    h.focus(fieldId);
+    h.press("Right"); // past the opening `{`
+
+    // One line past `JSON_EDITOR_ASSUMED_VISIBLE_ROWS` to force a scroll.
+    const linesToAdd = JSON_EDITOR_ASSUMED_VISIBLE_ROWS + 5;
+    for (let i = 0; i < linesToAdd; i++) {
+      h.press("Enter");
+      h.type(`"k${i}": ${i},`);
+    }
+
+    const widget = h.find({ id: fieldId });
+    const scrollTop = widget.get("scroll_top") as number;
+    const cursor = widget.get("cursor") as { pos: { view_line: number; col: number } };
+
+    // The cursor's own line, relative to `scroll_top`, is the row the real
+    // backend paints it on -- it must stay inside the assumed window
+    // (never negative, never at or past its own row count), or it would be
+    // typed into a line this editor can't actually see.
+    assert.ok(cursor.pos.view_line >= 0 && cursor.pos.view_line < JSON_EDITOR_ASSUMED_VISIBLE_ROWS, `view_line ${cursor.pos.view_line} out of the assumed visible window`);
+    assert.ok(scrollTop > 0, "typing past the fold should have scrolled the buffer down");
+
+    // The freshly typed, now-scrolled-to line is still the one actually
+    // rendered at that row -- not stale content left behind by an
+    // unmoved `scrollTop`.
+    const lines = editorLines(h, fieldId);
+    const renderedAtCursor = lines[cursor.pos.view_line];
+    assert.ok(renderedAtCursor !== undefined);
+    assert.equal(renderedAtCursor.raw_text, `"k${linesToAdd - 1}": ${linesToAdd - 1},`);
+  } finally {
+    h.close();
+  }
+});
+
+test("moving back above the fold scrolls the Editor back up", async () => {
+  const h = await bootWide();
+  try {
+    const fieldId = openEchoJsonBody(h);
+    h.focus(fieldId);
+    h.press("Right");
+    const linesToAdd = JSON_EDITOR_ASSUMED_VISIBLE_ROWS + 5;
+    for (let i = 0; i < linesToAdd; i++) {
+      h.press("Enter");
+      h.type(`"k${i}": ${i},`);
+    }
+    assert.ok((h.find({ id: fieldId }).get("scroll_top") as number) > 0);
+
+    // Home jumps back to the buffer's very first line -- well above the
+    // scrolled-to window -- and the Editor must scroll all the way back to
+    // show it, not leave `scroll_top` wherever the last edit left it.
+    for (let i = 0; i < linesToAdd + 2; i++) {
+      h.press("Up");
+    }
+    h.press("Home");
+
+    const widget = h.find({ id: fieldId });
+    assert.equal(widget.get("scroll_top"), 0);
+    const cursor = widget.get("cursor") as { pos: { view_line: number } };
+    assert.equal(cursor.pos.view_line, 0);
+  } finally {
+    h.close();
+  }
+});
+
+test("a wheel gesture over the JSON Editor moves its scrollTop", async () => {
+  const h = await bootWide();
+  try {
+    const fieldId = openEchoJsonBody(h);
+    h.focus(fieldId);
+    h.press("Right");
+    const linesToAdd = JSON_EDITOR_ASSUMED_VISIBLE_ROWS + 5;
+    for (let i = 0; i < linesToAdd; i++) {
+      h.press("Enter");
+      h.type(`"k${i}": ${i},`);
+    }
+    const scrollTopAfterTyping = h.find({ id: fieldId }).get("scroll_top") as number;
+
+    // `ScrollDelta`'s own doc (`wire.d.ts`): positive `y` scrolls toward the
+    // top of content, so a positive `dy` here should move `scrollTop` back
+    // down toward line 0.
+    h.dispatch({ Editor: [fieldId, { Wheel: { dx: 0, dy: 3, mods: { shift: false, ctrl: false, alt: false, meta: false } } }] });
+
+    const scrollTopAfterWheel = h.find({ id: fieldId }).get("scroll_top") as number;
+    assert.equal(scrollTopAfterWheel, Math.max(0, scrollTopAfterTyping - 3));
+  } finally {
+    h.close();
+  }
+});
+
+test("a scrollbar gesture over the JSON Editor jumps its scrollTop by the dragged fraction", async () => {
+  const h = await bootWide();
+  try {
+    const fieldId = openEchoJsonBody(h);
+    h.focus(fieldId);
+
+    h.dispatch({
+      Editor: [fieldId, { Scrollbar: { axis: "Vertical", fraction: 1, kind: "Move", mods: { shift: false, ctrl: false, alt: false, meta: false } } }],
+    });
+
+    // `{\n  "hello": "bruno"\n}` is 3 lines (indices 0-2); dragging all the
+    // way down lands on its own last line.
+    assert.equal(h.find({ id: fieldId }).get("scroll_top"), 2);
+  } finally {
+    h.close();
+  }
+});
+
 // --- unit: pure buffer/highlight/cursor logic ---
 
 test("jsonHighlights tokenizes keys, strings, numbers and punctuation", () => {
@@ -173,4 +286,27 @@ test("applyJsonEditorKey inserts, deletes and moves the cursor across lines", ()
   assert.equal(applyJsonEditorKey("ab", 1, parsedKey("x", { ctrl: true })), null);
   assert.equal(applyJsonEditorKey("ab", 1, parsedKey("PageUp")), null);
   assert.equal(applyJsonEditorKey("", 0, parsedKey("Backspace")), null);
+});
+
+test("scrollToKeepLineVisible scrolls up immediately, but down only once the cursor passes the assumed window", () => {
+  // Already inside the window: unchanged.
+  assert.equal(scrollToKeepLineVisible(5, 10, 20), 5);
+  assert.equal(scrollToKeepLineVisible(0, 0, 20), 0);
+
+  // Above the window: scrolls up to exactly the cursor's own line.
+  assert.equal(scrollToKeepLineVisible(10, 3, 20), 3);
+
+  // At or past the window's own last row: scrolls down by just enough to
+  // put the cursor on that last row, not further.
+  assert.equal(scrollToKeepLineVisible(0, 20, 20), 1);
+  assert.equal(scrollToKeepLineVisible(0, 25, 20), 6);
+});
+
+test("clampScrollTop never goes negative or past the buffer's own last line", () => {
+  const content = "a\nb\nc"; // 3 lines, last index 2.
+  assert.equal(clampScrollTop(-5, content), 0);
+  assert.equal(clampScrollTop(0, content), 0);
+  assert.equal(clampScrollTop(1, content), 1);
+  assert.equal(clampScrollTop(99, content), 2);
+  assert.equal(clampScrollTop(0, ""), 0);
 });
