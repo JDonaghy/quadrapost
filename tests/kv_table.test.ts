@@ -39,16 +39,22 @@ function boot(initialRows: KeyValuePair[]): { h: Harness; rows: () => KeyValuePa
   return { h: harness(app), rows: () => rows, gridState: () => gridState };
 }
 
-/** The full `CellEditStarted` -> `CellEditChanged` -> `CellEditCommitted` cycle a real inline edit of one cell drives. */
+/**
+ * The full `CellEditStarted` -> `CellEditChanged` -> `CellEditCommitted`
+ * cycle a real inline edit of one cell drives. `begin_typing` always seeds
+ * `CellEditStarted`'s own `edit` with the character that started the edit,
+ * never an empty string, so this does too.
+ */
 function commitCell(h: Harness, row: number, col: number, text: string): void {
-  h.dispatch({ CellGrid: [GRID_ID, { CellEditStarted: { row, col, edit: { text: "" } } }] });
+  const firstChar = text.charAt(0);
+  h.dispatch({ CellGrid: [GRID_ID, { CellEditStarted: { row, col, edit: { text: firstChar, cursor: firstChar.length } } }] });
   h.dispatch({ CellGrid: [GRID_ID, { CellEditChanged: { row, col, edit: { text, cursor: text.length } } }] });
   h.dispatch({ CellGrid: [GRID_ID, { CellEditCommitted: { row, col, text } }] });
 }
 
-/** The `CellEditStarted` a typed character/F2/Enter sends on the enabled column -- toggles without ever entering a real text edit. */
+/** The `CellEditStarted` a typed character sends on the enabled column -- toggles without ever entering a real text edit. */
 function startEdit(h: Harness, row: number, col: number): void {
-  h.dispatch({ CellGrid: [GRID_ID, { CellEditStarted: { row, col, edit: { text: "" } } }] });
+  h.dispatch({ CellGrid: [GRID_ID, { CellEditStarted: { row, col, edit: { text: "a", cursor: 1 } } }] });
 }
 
 function navigate(h: Harness, cursor: [number, number]): void {
@@ -157,6 +163,31 @@ test("committing an edit clears the grid's in-progress editing state", () => {
 
     h.dispatch({ CellGrid: [GRID_ID, { CellEditCommitted: { row: 0, col: KV_COL_VALUE, text: "100" } }] });
     assert.equal(gridState().editing, null);
+  } finally {
+    h.close();
+  }
+});
+
+test("clicking a cell, typing and pressing Tab commits the edit and advances the cursor -- not just the stale-state round-trip the hand-crafted events above exercise", () => {
+  const { h, rows } = boot([{ name: "limit", value: "10", enabled: true }]);
+  try {
+    // A real key press during a real edit is what reproduces the engine's
+    // own two-events-one-dispatch shape (`Navigated` immediately followed
+    // by `CellEditCommitted`, no render between them) -- hand-dispatching
+    // one `CellGrid` event at a time, as `commitCell`/`navigate` above do,
+    // re-renders in between and never exercises it.
+    h.clickText("10");
+    assert.deepEqual(h.find({ id: GRID_ID }).get("cursor"), [0, KV_COL_VALUE]);
+
+    h.type("5");
+    h.press("Tab");
+
+    assert.deepEqual(rows(), [{ name: "limit", value: "5", enabled: true }]);
+    // Tab from the last column of the only real row wraps to the enabled
+    // column of the trailing empty row -- if the stale snapshot bug were
+    // back, this would instead read back [0, KV_COL_VALUE], the cell Tab
+    // was pressed from.
+    assert.deepEqual(h.find({ id: GRID_ID }).get("cursor"), [1, KV_COL_ENABLED]);
   } finally {
     h.close();
   }
