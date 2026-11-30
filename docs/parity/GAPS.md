@@ -76,6 +76,18 @@ this pass couldn't produce). Each is marked by which side it belongs to.
   prefix in a tab's title (`"GET ping"`) can't be coloured the way the
   sidebar's own method badge is -- visible in every capture above as plain
   text where Bruno colours its own method badges.
+- **No spacing/separator between adjacent `StatusBar` segments.** The wire's
+  own `StatusBarSegment` (`wire.d.ts`) has only `text`/`fg`/`bg`/`bold`/
+  `action_id` -- no gap or divider between one segment and the next, so
+  `StatusBar` paints them edge to edge. Visible in `tui/01-empty.txt`
+  (`"bruno-testbenchEnv: No Environment"`) and `tui/03-json-response.txt`
+  (`"… 200 OK, 65 msquadrapost"`). `status_bar.ts`'s own `segment` doc
+  explains why padding the text app-side was tried and reverted: at this
+  bar's typical 80-column test width, the couple of extra characters per
+  gap push a bar that already fits right at the edge into overflowing, and
+  `StatusBar` drops a whole segment rather than truncating one -- worse
+  than the squeeze it's meant to fix. Bruno's own status bar pads each
+  segment with visible horizontal space.
 
 ### app-side
 

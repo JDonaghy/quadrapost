@@ -93,8 +93,10 @@ test("dragging the request | response split moves its own divider, independent o
     before.dragDivider(0.75);
     const draggedRatio = h.find({ id: splitId }).ratio ?? -1;
     assert.ok(Math.abs(draggedRatio - 0.75) < 0.001, `expected ~0.75, got ${draggedRatio}`);
-    // The shell split's own ratio, a different widget id, is untouched.
-    assert.notEqual(h.find({ id: SHELL_SPLIT_ID }).ratio, draggedRatio);
+    // The shell split's own ratio, a different widget id, is untouched: it's
+    // still at its own default (~0.25), not dragged along to ~0.75.
+    const shellRatio = h.find({ id: SHELL_SPLIT_ID }).ratio ?? -1;
+    assert.ok(Math.abs(shellRatio - 0.25) < 0.001, `expected shell split ~0.25, got ${shellRatio}`);
   } finally {
     h.close();
   }
@@ -160,6 +162,31 @@ test("the status bar shows the last request's settled timing", async () => {
     const rightText = h.find({ id: STATUS_BAR_ID }).textOf("right_segments");
     assert.ok(rightText.includes(`Sent GET ${server.baseUrl}/ping`));
     assert.match(rightText, /\d+ ms/);
+  } finally {
+    h.close();
+    await server.close();
+  }
+});
+
+test("closing the tab a settled request was sent from doesn't leave the status bar stuck on \"Sending…\"", async () => {
+  const server = await startServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  const h = await boot({ collection: collectionFor(`${server.baseUrl}/ping`), width: 140, height: 30 });
+  try {
+    h.clickText("local request");
+    h.find({ id: sendButtonId("tab:0") }).click();
+    await waitFor(h, () => h.find({ id: STATUS_BAR_ID }).textOf("right_segments").includes("200 OK"));
+
+    // Close the tab the settled request was sent from -- its own
+    // `TabResponseState` is dropped, but the status bar's "last request"
+    // summary must survive that, not fall back to a stale "Sending…".
+    h.press("w", { ctrl: true });
+
+    const rightText = h.find({ id: STATUS_BAR_ID }).textOf("right_segments");
+    assert.ok(rightText.includes("200 OK"), `expected settled status to survive the tab closing, got: ${rightText}`);
+    assert.ok(!rightText.includes("Sending"), `status bar stuck on "Sending…" after closing the tab, got: ${rightText}`);
   } finally {
     h.close();
     await server.close();

@@ -22,6 +22,13 @@
  * two readings of "toggles between horizontal and vertical" this issue
  * could mean), held in `src/state.ts`'s `AppState` and flipped by {@link
  * toggleResponseOrientation}; `src/app.ts` is the only writer.
+ *
+ * Toggling orientation keeps the same `responseSplitId(tabId)`, so a ratio
+ * a user already dragged in one orientation carries over as the starting
+ * ratio in the other (replacing {@link defaultRatio}'s own 0.5/0.6) --
+ * intended, not a bug: the engine's own uncontrolled `Split` state is keyed
+ * by this id alone, and giving each orientation its own remembered ratio
+ * per tab would need a second id per tab this module doesn't track.
  */
 import { Button, Column, Split } from "@quadraui/node/app";
 import type { Node } from "@quadraui/node/app";

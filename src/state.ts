@@ -22,11 +22,28 @@ import type { SidebarState } from "./sidebar.ts";
 import { createTabsState } from "./tabs.ts";
 import type { TabsState } from "./tabs.ts";
 
-/** The last Send the request bar fired, or `null` before any tab has sent one -- `src/app.ts`'s own `handleSend` sets this; `response` (below) carries the actual HTTP outcome. */
+/** How a `LastSendRequest` is going: still in flight, or settled one of three ways. */
+export type LastSendRequestStatus = "sending" | "success" | "error" | "cancelled";
+
+/**
+ * The last Send the request bar fired, or `null` before any tab has sent
+ * one -- `src/app.ts`'s own `handleSend` creates this (status `"sending"`)
+ * and updates it in place once that same send settles, so it carries its
+ * own outcome rather than being re-derived from `response`'s per-tab
+ * `TabResponseState` every render. That's deliberate: `response[tabId]` is
+ * dropped the moment its tab closes (`closeTabAndPane`), but this "last
+ * request" summary is meant to outlive the tab it came from -- `status_bar.ts`
+ * reads straight off this and never touches `response` at all.
+ */
 export interface LastSendRequest {
   tabId: string;
   method: string;
   url: string;
+  status: LastSendRequestStatus;
+  /** Set once `status` becomes `"success"`; `null` otherwise. */
+  elapsedMs: number | null;
+  /** `"200 OK"` once `status` becomes `"success"`; `null` otherwise -- {@link status} alone drives the `"Sending…"`/`"Error"`/`"Cancelled"` labels. */
+  resultLabel: string | null;
 }
 
 export interface AppState {
