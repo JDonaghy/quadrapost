@@ -297,6 +297,18 @@ export function renderSidebar(options: SidebarViewOptions): Node {
     },
   });
 
+  /**
+   * Bruno's filter moves focus into the tree on Down; this one can't yet.
+   * Confirmed against a real key dispatch (no hand-made event): with this
+   * field focused, Down/Up never reach `onEvent`, or any other JS hook, at
+   * all -- not even wrapped as an unclaimed `Form` event the way Escape is
+   * (`app.ts`'s own `onEvent` relies on exactly that to clear the filter).
+   * A two-field `Form` shows the same thing from the inside: Down doesn't
+   * even move focus to the next field, let alone leave the form. Until
+   * quadraui's `Form`/`TextInputField` forwards an unclaimed arrow key the
+   * way it already does Escape, there is no event for application code to
+   * act on here.
+   */
   const filterForm = Form(
     [
       TextInputField("Filter", options.filterText, {
