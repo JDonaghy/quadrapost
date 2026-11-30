@@ -6,22 +6,27 @@
  * showing; this module only builds the Body one's own content.
  *
  * Bruno highlights JSON syntax inside its body editor (CodeMirror,
- * underneath). The wire protocol has a matching widget --
- * `EditorEvent`/`MinimapEvent` exist in `wire.d.ts`'s own `UiEvent` union,
- * implying a real syntax-highlighting `Editor` primitive on the Rust side
- * -- but `@quadraui/node/app`'s `nodes.d.ts` builds no `Editor`/`Minimap`
- * node, and `@quadraui/node/testing` has no matching row/cell helpers
- * either, so there is nothing this layer can address even as the escape
- * hatch raw-wire-object passthrough `Renderable` otherwise allows (the
- * testing harness this project's own black-box tests depend on would have
- * no way to read it back). A plain `TextArea` -- genuinely multi-line and
- * editable, just not highlighted -- is this editor's honest fallback.
+ * underneath) while the user is still typing into the same widget.
+ * `@quadraui/node/app` does now build an `Editor` node (`nodes.d.ts`'s own
+ * `EditorOptions`/`Editor`), and it does take per-line syntax-highlight
+ * spans -- but its own doc is explicit that "the `Editor` kind does not
+ * edit its buffer": the wire-level `EditorEvent` union is only `Pointer`/
+ * `Scrollbar`/`Wheel` (`wire.d.ts`), with no keystroke/text-change variant
+ * at all, unlike `CellGrid`'s own rich `CellEditStarted`/`Changed`/
+ * `Committed` set. It is a read-mostly viewport (bracket/diagnostic/git
+ * gutters, folds -- built for a code *viewer*, not an input), so it cannot
+ * stand in for this editor's actual typing surface without this app
+ * hand-rolling character-by-character insert/delete/cursor-move logic
+ * itself, which is squarely the text-input handling a widget should
+ * provide, not app code. A plain `TextArea` -- genuinely multi-line and
+ * editable, just not highlighted -- stays this editor's honest surface.
  * Reported upstream; see this issue's closing notes.
  */
 import { Column, Select, Text, TextArea } from "@quadraui/node/app";
 import type { Node } from "@quadraui/node/app";
 import type { BodyMode, KeyValuePair, RequestBody } from "./model.ts";
 import { renderKvTable } from "./kv_table.ts";
+import type { KvGridState } from "./kv_table.ts";
 
 /** The modes this editor's own selector offers, in Bruno's own dropdown order. A request already set to a mode outside this list (`multipartForm`/`file`/`sparql`/`graphql` -- every one still loadable from a real `.bru` file) keeps that mode and its own content/fields rendered below; the selector just grows one extra entry for it so nothing is silently switched away. */
 const BODY_MODE_CHOICES: ReadonlyArray<{ label: string; mode: BodyMode }> = [
@@ -84,9 +89,11 @@ export function setBodyMode(body: RequestBody, mode: BodyMode): RequestBody {
 }
 
 export interface BodyEditorCallbacks {
+  fieldsGridState: KvGridState;
   onModeChange(mode: BodyMode): void;
   onContentChange(content: string): void;
   onFieldsChange(fields: KeyValuePair[]): void;
+  onFieldsGridStateChange(next: KvGridState): void;
 }
 
 /** Builds the Body sub-tab's own content: the mode selector, then that mode's editor. */
@@ -115,6 +122,8 @@ export function renderBodyEditor(body: RequestBody, idPrefix: string, callbacks:
   if (FIELDS_MODES.has(body.mode)) {
     editor = renderKvTable(body.fields ?? [], {
       idPrefix: bodyFieldsIdPrefix(idPrefix),
+      gridState: callbacks.fieldsGridState,
+      onGridStateChange: callbacks.onFieldsGridStateChange,
       onChange: callbacks.onFieldsChange,
     });
   } else if (CONTENT_MODES.has(body.mode)) {

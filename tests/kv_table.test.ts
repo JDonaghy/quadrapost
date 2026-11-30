@@ -3,37 +3,70 @@ import assert from "node:assert/strict";
 import { App } from "@quadraui/node/app";
 import { harness } from "@quadraui/node/testing";
 import type { Harness } from "@quadraui/node/testing";
-import { kvDeleteButtonId, kvEnabledFieldId, kvFormId, kvKeyFieldId, kvValueFieldId, renderKvTable } from "../src/kv_table.ts";
+import {
+  KV_COL_ENABLED,
+  KV_COL_KEY,
+  KV_COL_VALUE,
+  createKvGridState,
+  kvDeleteButtonId,
+  kvGridId,
+  renderKvTable,
+} from "../src/kv_table.ts";
+import type { KvGridState } from "../src/kv_table.ts";
 import type { KeyValuePair } from "../src/model.ts";
 
 const PREFIX = "tbl";
+const GRID_ID = kvGridId(PREFIX);
 
 /** Boots a standalone harness around one `renderKvTable`, backed by a plain mutable array -- the same closure-over-local-state shape `src/app.ts` itself uses, just without the rest of the app around it. */
-function boot(initialRows: KeyValuePair[]): { h: Harness; rows: () => KeyValuePair[] } {
+function boot(initialRows: KeyValuePair[]): { h: Harness; rows: () => KeyValuePair[]; gridState: () => KvGridState } {
   let rows = initialRows;
+  let gridState = createKvGridState();
   const app = new App(80, 24, {
-    view: () => renderKvTable(rows, { idPrefix: PREFIX, onChange: (next) => { rows = next; } }),
+    view: () =>
+      renderKvTable(rows, {
+        idPrefix: PREFIX,
+        gridState,
+        onGridStateChange: (next) => {
+          gridState = next;
+        },
+        onChange: (next) => {
+          rows = next;
+        },
+      }),
     onEvent: () => {},
   });
-  return { h: harness(app), rows: () => rows };
+  return { h: harness(app), rows: () => rows, gridState: () => gridState };
 }
 
-function toggle(h: Harness, id: string, value: boolean): void {
-  h.dispatch({ Form: [id, { ToggleChanged: { id, value } }] });
+/** The full `CellEditStarted` -> `CellEditChanged` -> `CellEditCommitted` cycle a real inline edit of one cell drives. */
+function commitCell(h: Harness, row: number, col: number, text: string): void {
+  h.dispatch({ CellGrid: [GRID_ID, { CellEditStarted: { row, col, edit: { text: "" } } }] });
+  h.dispatch({ CellGrid: [GRID_ID, { CellEditChanged: { row, col, edit: { text, cursor: text.length } } }] });
+  h.dispatch({ CellGrid: [GRID_ID, { CellEditCommitted: { row, col, text } }] });
 }
 
-function setText(h: Harness, id: string, value: string): void {
-  h.dispatch({ Form: [id, { TextInputChanged: { id, value } }] });
+/** The `CellEditStarted` a typed character/F2/Enter sends on the enabled column -- toggles without ever entering a real text edit. */
+function startEdit(h: Harness, row: number, col: number): void {
+  h.dispatch({ CellGrid: [GRID_ID, { CellEditStarted: { row, col, edit: { text: "" } } }] });
+}
+
+function navigate(h: Harness, cursor: [number, number]): void {
+  h.dispatch({ CellGrid: [GRID_ID, { Navigated: { cursor, selection_anchor: null, row_scroll: 0, col_scroll: 0 } }] });
+}
+
+function cellsOf(h: Harness): { text: string }[][] {
+  return h.find({ id: GRID_ID }).get("cells") as { text: string }[][];
 }
 
 test("typing into the trailing empty row's key promotes it into a real row", () => {
   const { h, rows } = boot([]);
   try {
-    setText(h, kvKeyFieldId(PREFIX, 0), "foo");
+    commitCell(h, 0, KV_COL_KEY, "foo");
     assert.deepEqual(rows(), [{ name: "foo", value: "", enabled: true }]);
 
     // A fresh trailing empty row exists again, one slot further along.
-    setText(h, kvValueFieldId(PREFIX, 1), "bar");
+    commitCell(h, 1, KV_COL_VALUE, "bar");
     assert.deepEqual(rows(), [
       { name: "foo", value: "", enabled: true },
       { name: "", value: "bar", enabled: true },
@@ -46,19 +79,36 @@ test("typing into the trailing empty row's key promotes it into a real row", () 
 test("editing an existing row's key/value updates it in place", () => {
   const { h, rows } = boot([{ name: "q", value: "bruno", enabled: true }]);
   try {
-    setText(h, kvKeyFieldId(PREFIX, 0), "query");
-    setText(h, kvValueFieldId(PREFIX, 0), "brunoo");
+    commitCell(h, 0, KV_COL_KEY, "query");
+    commitCell(h, 0, KV_COL_VALUE, "brunoo");
     assert.deepEqual(rows(), [{ name: "query", value: "brunoo", enabled: true }]);
   } finally {
     h.close();
   }
 });
 
-test("toggling a row's enabled checkbox off leaves its key/value untouched", () => {
-  const { h, rows } = boot([{ name: "Accept", value: "application/json", enabled: true }]);
+test("the grid paints the enabled column, key and value as its own cells", () => {
+  const { h } = boot([{ name: "Accept", value: "application/json", enabled: true }]);
   try {
-    toggle(h, kvEnabledFieldId(PREFIX, 0), false);
+    const cells = cellsOf(h);
+    assert.equal(cells[0]![KV_COL_ENABLED]!.text, "[x]");
+    assert.equal(cells[0]![KV_COL_KEY]!.text, "Accept");
+    assert.equal(cells[0]![KV_COL_VALUE]!.text, "application/json");
+  } finally {
+    h.close();
+  }
+});
+
+test("starting an edit on the enabled column toggles it instead of opening a text edit", () => {
+  const { h, rows, gridState } = boot([{ name: "Accept", value: "application/json", enabled: true }]);
+  try {
+    startEdit(h, 0, KV_COL_ENABLED);
     assert.deepEqual(rows(), [{ name: "Accept", value: "application/json", enabled: false }]);
+    assert.equal(gridState().editing, null); // never actually entered edit mode
+    assert.equal(cellsOf(h)[0]![KV_COL_ENABLED]!.text, "[ ]");
+
+    startEdit(h, 0, KV_COL_ENABLED);
+    assert.deepEqual(rows(), [{ name: "Accept", value: "application/json", enabled: true }]);
   } finally {
     h.close();
   }
@@ -82,30 +132,41 @@ test("a row's own delete button removes exactly that row", () => {
   }
 });
 
-test("Tab moves from a row's key field to its value field, and Shift+Tab moves back", () => {
-  const { h, rows } = boot([{ name: "limit", value: "10", enabled: true }]);
+test("Navigated events (Tab/Shift+Tab/arrow across cells) round-trip the grid's own cursor", () => {
+  const { h, gridState } = boot([{ name: "limit", value: "10", enabled: true }]);
   try {
-    h.clickText("limit");
-    h.type("X");
-    assert.equal(rows()[0]!.name, "limitX");
+    navigate(h, [0, KV_COL_VALUE]);
+    assert.deepEqual(gridState().cursor, [0, KV_COL_VALUE]);
+    assert.deepEqual(h.find({ id: GRID_ID }).get("cursor"), [0, KV_COL_VALUE]);
 
-    h.press("Tab");
-    h.type("Y");
-    assert.equal(rows()[0]!.value, "10Y");
-
-    h.press("Tab", { shift: true });
-    h.type("Z");
-    assert.equal(rows()[0]!.name, "limitXZ");
+    navigate(h, [1, KV_COL_KEY]);
+    assert.deepEqual(gridState().cursor, [1, KV_COL_KEY]);
   } finally {
     h.close();
   }
 });
 
-test("every row (and the trailing empty one) lives in the same Form, by id", () => {
+test("committing an edit clears the grid's in-progress editing state", () => {
+  const { h, gridState } = boot([{ name: "limit", value: "10", enabled: true }]);
+  try {
+    h.dispatch({ CellGrid: [GRID_ID, { CellEditStarted: { row: 0, col: KV_COL_VALUE, edit: { text: "10" } } }] });
+    h.dispatch({
+      CellGrid: [GRID_ID, { CellEditChanged: { row: 0, col: KV_COL_VALUE, edit: { text: "100", cursor: 3 } } }],
+    });
+    assert.deepEqual(gridState().editing, { text: "100", cursor: 3, placeholder: null, selection_anchor: null });
+
+    h.dispatch({ CellGrid: [GRID_ID, { CellEditCommitted: { row: 0, col: KV_COL_VALUE, text: "100" } }] });
+    assert.equal(gridState().editing, null);
+  } finally {
+    h.close();
+  }
+});
+
+test("every row (and the trailing empty one) is a row of the same grid, by id", () => {
   const { h } = boot([{ name: "a", value: "1", enabled: true }]);
   try {
-    const fields = h.find({ id: kvFormId(PREFIX) }).descriptor.fields;
-    assert.equal(fields.length, 6); // 2 rows (a/1, trailing empty) * 3 fields each
+    const cells = cellsOf(h);
+    assert.equal(cells.length, 2); // 1 real row + the trailing empty one
   } finally {
     h.close();
   }
