@@ -10,11 +10,15 @@
  * active (`"No Environment"` by default, matching `src/env.ts`'s own
  * label). Right-aligned: the last request `src/app.ts`'s `handleSend`
  * fired, and how it's going -- still sending, its settled status/timing,
- * or why it didn't settle -- read off that tab's own `TabResponseState`
- * (`response_pane.ts`); `null` before any Send at all. The literal `"Sent
- * <method> <url>"` prefix is load-bearing: `tests/request_bar.test.ts`
- * already asserts on it from before this module existed, so it stays
- * exactly as it was, with the status/timing appended after `" · "`.
+ * or why it didn't settle -- read straight off `state.lastSendRequest`
+ * itself (`state.ts`), not off that tab's own `TabResponseState`
+ * (`response_pane.ts`): `lastSendRequest` carries its own settled outcome,
+ * so this stays correct even after the tab it came from has closed and
+ * `response[tabId]` no longer exists. `null` before any Send at all. The
+ * literal `"Sent <method> <url>"` prefix is load-bearing:
+ * `tests/request_bar.test.ts` already asserts on it from before this
+ * module existed, so it stays exactly as it was, with the status/timing
+ * appended after `" · "`.
  */
 import { StatusBar } from "@quadraui/node/app";
 import type { Node } from "@quadraui/node/app";
@@ -30,7 +34,7 @@ const STATUS_BAR_HEIGHT = 16;
 const STATUS_TEXT_COLOR: Color = { r: 255, g: 255, b: 255, a: 255 };
 const STATUS_BG_COLOR: Color = { r: 30, g: 30, b: 30, a: 255 };
 
-/** The last request `handleSend` fired, and how it's going -- {@link statusBarInfo}'s own derivation of one tab's `TabResponseState` into what the status bar's right side shows. */
+/** The last request `handleSend` fired, and how it's going -- {@link statusBarInfo}'s own projection of `state.lastSendRequest` into what the status bar's right side shows. */
 export interface LastRequestStatus {
   method: string;
   url: string;
@@ -60,36 +64,37 @@ function lastRequestStatus(state: AppState): LastRequestStatus | null {
   if (sent === null) {
     return null;
   }
-  const { method, url } = sent;
-  const responseState = state.response[sent.tabId];
-  if (responseState === undefined) {
-    return { method, url, elapsedMs: null, label: "Sending…" };
-  }
-  switch (responseState.status) {
-    case "success": {
-      const result = responseState.result;
-      if (result === null) {
-        return { method, url, elapsedMs: null, label: "Sending…" };
-      }
-      return { method, url, elapsedMs: result.elapsedMs, label: `${result.status} ${result.statusText}` };
-    }
+  const { method, url, elapsedMs } = sent;
+  switch (sent.status) {
+    case "success":
+      return { method, url, elapsedMs, label: sent.resultLabel ?? "Sending…" };
     case "error":
       return { method, url, elapsedMs: null, label: "Error" };
     case "cancelled":
       return { method, url, elapsedMs: null, label: "Cancelled" };
     case "sending":
-    case "idle":
-    default:
       return { method, url, elapsedMs: null, label: "Sending…" };
   }
 }
 
-/** `"Sent GET https://example.test/ping · 200 OK, 12 ms, 340 B"` -- `tests/request_bar.test.ts`'s own `"Sent <method> <url>"` check stays a substring of this. */
+/** `"Sent GET https://example.test/ping · 200 OK, 12 ms"` -- `tests/request_bar.test.ts`'s own `"Sent <method> <url>"` check stays a substring of this. */
 function statusLabel(status: LastRequestStatus): string {
   const detail = status.elapsedMs !== null ? `${status.label}, ${status.elapsedMs} ms` : status.label;
   return `Sent ${status.method} ${status.url} · ${detail}`;
 }
 
+/**
+ * `StatusBarSegment` (`wire.d.ts`) has no separator/spacing field, and
+ * `StatusBar` lays adjacent segments edge to edge with no gap -- visible in
+ * `docs/parity/tui/*.txt` as `"bruno-testbenchEnv: No Environment"` and
+ * `"… 200 OK, 65 msquadrapost"`. Padding each segment's own text here was
+ * tried and reverted: at this bar's typical width (`tests/request_bar.test.ts`
+ * exercises it at a plain 80-column terminal), the extra 1-2 chars per gap
+ * tips a bar that already fits exactly at the edge into overflowing, and
+ * `StatusBar` responds by dropping a whole segment rather than truncating
+ * it -- worse than the squeeze it's meant to fix. Tracked as a quadraui gap
+ * in `docs/parity/GAPS.md` instead.
+ */
 function segment(text: string): StatusBarSegment {
   return { text, fg: STATUS_TEXT_COLOR, bg: STATUS_BG_COLOR };
 }

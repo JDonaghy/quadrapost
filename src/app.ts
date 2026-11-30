@@ -94,7 +94,7 @@ export function createApp(options: CreateAppOptions): App {
     if (tab === undefined) {
       return;
     }
-    state.lastSendRequest = { tabId, method: tab.method, url: tab.url };
+    state.lastSendRequest = { tabId, method: tab.method, url: tab.url, status: "sending", elapsedMs: null, resultLabel: null };
     const pane = getRequestPaneTab(state.requestPane, tab);
     const responseState = getResponseTab(state.response, tabId);
     responseState.generation += 1;
@@ -130,6 +130,28 @@ export function createApp(options: CreateAppOptions): App {
       } else {
         responseState.status = result.cancelled ? "cancelled" : "error";
         responseState.errorMessage = result.message;
+      }
+      // Updates the status bar's own "last request" summary in place, so it
+      // reflects this settle even if `tabId`'s tab (and its `responseState`)
+      // has since closed. Guarded by the same `tabId` match a later Send on
+      // a *different* tab would have already overwritten -- see
+      // `LastSendRequest`'s own doc in `state.ts`.
+      if (state.lastSendRequest !== null && state.lastSendRequest.tabId === tabId) {
+        if (result.ok) {
+          state.lastSendRequest = {
+            ...state.lastSendRequest,
+            status: "success",
+            elapsedMs: result.elapsedMs,
+            resultLabel: `${result.status} ${result.statusText}`,
+          };
+        } else {
+          state.lastSendRequest = {
+            ...state.lastSendRequest,
+            status: result.cancelled ? "cancelled" : "error",
+            elapsedMs: null,
+            resultLabel: null,
+          };
+        }
       }
       appInstance.qui.waker().wake();
     });
