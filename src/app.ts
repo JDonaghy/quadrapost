@@ -1,12 +1,13 @@
 import { App, Column, SidebarPanel, Split } from "@quadraui/node/app";
 import type { Renderable } from "@quadraui/node/app";
 import type { Point } from "@quadraui/node/wire";
+import { applyJsonEditorKey, contentFieldId } from "./body_editor.ts";
 import { autoSelectedEnvironmentIndex, setActiveEnvironmentByIndex, unresolvedVariableNames, unresolvedVariablesMessage } from "./env.ts";
 import { sendRequest } from "./http.ts";
 import { SHELL_SPLIT_ID, renderMainSplit, renderOrientationToggle, toggleResponseOrientation } from "./layout.ts";
 import type { Collection, KeyValuePair } from "./model.ts";
 import { isSendShortcut, renderRequestBar, urlFormId } from "./request_bar.ts";
-import { getRequestPaneTab, mergeParamsFromUrl, removeRequestPaneTab, renderRequestPane, setBodyMode, urlWithParams } from "./request_pane.ts";
+import { bodyIdPrefix, getRequestPaneTab, mergeParamsFromUrl, removeRequestPaneTab, renderRequestPane, setBodyMode, urlWithParams } from "./request_pane.ts";
 import type { RequestPaneTabState } from "./request_pane.ts";
 import { getResponseTab, removeResponseTab, renderResponsePane } from "./response_pane.ts";
 import { renderStatusBar, statusBarInfo } from "./status_bar.ts";
@@ -349,20 +350,35 @@ export function createApp(options: CreateAppOptions): App {
    * through a `Tabs` node option), the request bar's own `Ctrl+Enter`
    * Send shortcut, read the same way for the same reason, this app's own
    * Ctrl+Q/Cmd+Q/Ctrl+C quit shortcut ({@link isQuitShortcut}), Escape while
-   * the sidebar filter holds focus, and Escape while the active tab's own
-   * URL field holds focus ({@link blurFocus}) -- both a plain, unscoped
+   * the sidebar filter holds focus, Escape while the active tab's own URL
+   * field holds focus ({@link blurFocus}), and every keystroke while a
+   * JSON body's own `Editor` holds focus -- each a plain, unscoped
    * `KeyPressed` (unlike `Tree`/`TabBar`/..., a focused `Form` field's key
-   * events reach `onEvent` with no focus-scoped wrapper of their own), so
-   * `appInstance`'s own `_focusedId` is the only way to tell which field it
-   * came from. `_focusedId` is a leading-underscore field `runtime.d.ts`
-   * itself calls "not actually private", meant for tests and REPLs -- there
-   * is no public getter for the focused widget, nor a focus-scoped `Form`
-   * key event, so this reads it anyway rather than losing the check
-   * entirely. A Params/Headers cell's own Escape never reaches here at all
-   * -- `kv_table.ts`'s own `onBlurRequested` doc explains why.
+   * events reach `onEvent` with no focus-scoped wrapper of their own, and
+   * `Editor` leaves every key unconsumed regardless -- `body_editor.ts`'s
+   * own doc), so `appInstance`'s own `_focusedId` is the only way to tell
+   * which field it came from. `_focusedId` is a leading-underscore field
+   * `runtime.d.ts` itself calls "not actually private", meant for tests and
+   * REPLs -- there is no public getter for the focused widget, nor a
+   * focus-scoped `Form` key event, so this reads it anyway rather than
+   * losing the check entirely. A Params/Headers cell's own Escape never
+   * reaches here at all -- `kv_table.ts`'s own `onBlurRequested` doc
+   * explains why.
    */
   function onEvent(event: unknown): void {
     const parsedKey = readKeyPressed(event);
+    const activeTab = state.tabs.activeId === null ? undefined : state.tabs.open.find((candidate) => candidate.id === state.tabs.activeId);
+    if (parsedKey !== null && activeTab !== undefined) {
+      const pane = getRequestPaneTab(state.requestPane, activeTab);
+      if (pane.body.mode === "json" && appInstance._focusedId === contentFieldId(bodyIdPrefix(activeTab.id))) {
+        const edit = applyJsonEditorKey(pane.body.content ?? "", pane.bodyEditorCursor, parsedKey);
+        if (edit !== null) {
+          pane.body = { ...pane.body, content: edit.content };
+          pane.bodyEditorCursor = edit.cursorOffset;
+          return;
+        }
+      }
+    }
     if (parsedKey?.key === "Escape" && appInstance._focusedId === SIDEBAR_FILTER_FORM_ID) {
       state.sidebar.filterText = "";
       return;
