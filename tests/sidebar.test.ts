@@ -151,6 +151,20 @@ test("Escape in the filter clears it instead of quitting the app", async () => {
     h.press("Escape");
     assert.equal(h.step(), true);
     assert.deepEqual(h.find({ id: SIDEBAR_TREE_ID }).rowTexts, ["echo", "local", "multipart", "GET     ping"]);
+    const fields = h.find({ id: SIDEBAR_FILTER_FORM_ID }).get("fields") as Array<{ kind: { TextInput?: { value: string } } }>;
+    assert.equal(fields[0].kind.TextInput?.value, "");
+  } finally {
+    h.close();
+  }
+});
+
+test("Ctrl+Q quits even while the filter has focus", async () => {
+  const h = await boot();
+  try {
+    h.find({ id: SIDEBAR_FILTER_FORM_ID }).focus();
+    assert.equal(h.step(), true);
+    h.press("q", { ctrl: true });
+    assert.equal(h.step(), false);
   } finally {
     h.close();
   }

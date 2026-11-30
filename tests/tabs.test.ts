@@ -262,15 +262,15 @@ test("isTabDirty is true exactly when a tab's edited URL has diverged from its r
 
 test("readKeyPressed reads a key out of a bare top-level KeyPressed", () => {
   const parsed = readKeyPressed({ KeyPressed: { key: { Named: "Tab" }, modifiers: { ctrl: true, shift: false }, repeat: false } });
-  assert.deepEqual(parsed, { key: "Tab", ctrl: true, shift: false });
+  assert.deepEqual(parsed, { key: "Tab", ctrl: true, shift: false, cmd: false });
 });
 
 test("readKeyPressed reads a key out of a focus-scoped container event, whichever container it's wrapped in", () => {
   const parsed = readKeyPressed({ TabBar: ["tabs:strip", { KeyPressed: { key: "w", modifiers: { ctrl: true, shift: false } } }] });
-  assert.deepEqual(parsed, { key: "w", ctrl: true, shift: false });
+  assert.deepEqual(parsed, { key: "w", ctrl: true, shift: false, cmd: false });
 
   const treeParsed = readKeyPressed({ Tree: ["sidebar:tree", { KeyPressed: { key: "Tab", modifiers: { ctrl: true, shift: true } } }] });
-  assert.deepEqual(treeParsed, { key: "Tab", ctrl: true, shift: true });
+  assert.deepEqual(treeParsed, { key: "Tab", ctrl: true, shift: true, cmd: false });
 });
 
 test("readKeyPressed returns null for anything else", () => {
@@ -280,12 +280,12 @@ test("readKeyPressed returns null for anything else", () => {
 });
 
 test("tabShortcutFrom maps Ctrl+Tab/Ctrl+Shift+Tab/Ctrl+W, and nothing else", () => {
-  assert.equal(tabShortcutFrom({ key: "Tab", ctrl: true, shift: false }), "next");
-  assert.equal(tabShortcutFrom({ key: "Tab", ctrl: true, shift: true }), "previous");
-  assert.equal(tabShortcutFrom({ key: "BackTab", ctrl: true, shift: false }), "previous");
-  assert.equal(tabShortcutFrom({ key: "w", ctrl: true, shift: false }), "close");
-  assert.equal(tabShortcutFrom({ key: "W", ctrl: true, shift: false }), "close");
-  assert.equal(tabShortcutFrom({ key: "Tab", ctrl: false, shift: false }), null);
-  assert.equal(tabShortcutFrom({ key: "w", ctrl: false, shift: false }), null);
+  assert.equal(tabShortcutFrom({ key: "Tab", ctrl: true, shift: false, cmd: false }), "next");
+  assert.equal(tabShortcutFrom({ key: "Tab", ctrl: true, shift: true, cmd: false }), "previous");
+  assert.equal(tabShortcutFrom({ key: "BackTab", ctrl: true, shift: false, cmd: false }), "previous");
+  assert.equal(tabShortcutFrom({ key: "w", ctrl: true, shift: false, cmd: false }), "close");
+  assert.equal(tabShortcutFrom({ key: "W", ctrl: true, shift: false, cmd: false }), "close");
+  assert.equal(tabShortcutFrom({ key: "Tab", ctrl: false, shift: false, cmd: false }), null);
+  assert.equal(tabShortcutFrom({ key: "w", ctrl: false, shift: false, cmd: false }), null);
   assert.equal(tabShortcutFrom(null), null);
 });

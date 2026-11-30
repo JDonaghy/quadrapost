@@ -228,9 +228,9 @@ test("highlightedUrl treats every token as undefined under No Environment", () =
 });
 
 test("isSendShortcut matches only Ctrl+Enter", () => {
-  assert.equal(isSendShortcut({ key: "Enter", ctrl: true, shift: false }), true);
-  assert.equal(isSendShortcut({ key: "Enter", ctrl: false, shift: false }), false);
-  assert.equal(isSendShortcut({ key: "w", ctrl: true, shift: false }), false);
+  assert.equal(isSendShortcut({ key: "Enter", ctrl: true, shift: false, cmd: false }), true);
+  assert.equal(isSendShortcut({ key: "Enter", ctrl: false, shift: false, cmd: false }), false);
+  assert.equal(isSendShortcut({ key: "w", ctrl: true, shift: false, cmd: false }), false);
   assert.equal(isSendShortcut(null), false);
 });
 

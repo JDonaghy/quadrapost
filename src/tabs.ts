@@ -189,11 +189,19 @@ export function renderTabs(state: TabsState, callbacks: TabsCallbacks): Node {
   });
 }
 
-/** A `KeyPressed` payload's key name and modifiers, read out of either shape a backend delivers one in -- see `readTreeRowActivated` (`sidebar.ts`) for the same bare-vs-focus-scoped split, which this mirrors for whichever widget currently holds focus. */
+/**
+ * A `KeyPressed` payload's key name and modifiers, read out of either shape
+ * a backend delivers one in -- see `readTreeRowActivated` (`sidebar.ts`) for
+ * the same bare-vs-focus-scoped split, which this mirrors for whichever
+ * widget currently holds focus. `cmd` is the wire's own name for the macOS
+ * Cmd key (`wire.d.ts`'s `Modifiers`); it is a separate flag from `ctrl`,
+ * never folded into it.
+ */
 export interface ParsedKeyPress {
   key: string;
   ctrl: boolean;
   shift: boolean;
+  cmd: boolean;
 }
 
 function keyText(key: unknown): string | null {
@@ -223,7 +231,7 @@ function readKeyPressedPayload(payload: unknown): ParsedKeyPress | null {
     return null;
   }
   const modifiers = (obj.modifiers ?? {}) as Record<string, unknown>;
-  return { key, ctrl: modifiers.ctrl === true, shift: modifiers.shift === true };
+  return { key, ctrl: modifiers.ctrl === true, shift: modifiers.shift === true, cmd: modifiers.cmd === true };
 }
 
 /**
