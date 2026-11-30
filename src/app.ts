@@ -12,6 +12,7 @@ import { getResponseTab, removeResponseTab, renderResponsePane } from "./respons
 import { renderStatusBar, statusBarInfo } from "./status_bar.ts";
 import {
   CONTEXT_MENU_OPEN_ID,
+  SIDEBAR_FILTER_FORM_ID,
   SIDEBAR_TREE_ID,
   activateItemAtPath,
   buildContextMenuItems,
@@ -32,7 +33,7 @@ import {
   setTabUrl,
   tabShortcutFrom,
 } from "./tabs.ts";
-import type { OpenTab } from "./tabs.ts";
+import type { OpenTab, ParsedKeyPress } from "./tabs.ts";
 import { createAppState } from "./state.ts";
 import type { AppState } from "./state.ts";
 
@@ -181,6 +182,22 @@ export function createApp(options: CreateAppOptions): App {
     });
   }
 
+  /**
+   * Whether a parsed key press is this app's own quit shortcut: Ctrl+Q
+   * (Cmd+Q in `--gui` on macOS, reported through the same `ctrl` flag --
+   * see `tabs.ts`'s `ParsedKeyPress` doc) or Ctrl+C. Default `quitKeys` is
+   * off (see the `App` construction below), so both are reimplemented
+   * here instead -- Ctrl+C only ever reaches this far when no focused
+   * text field has already claimed it for itself, the same "unless a
+   * focused text field takes it" exception the native default carried.
+   */
+  function isQuitShortcut(parsed: ParsedKeyPress | null): boolean {
+    if (parsed === null || !parsed.ctrl) {
+      return false;
+    }
+    return parsed.key === "q" || parsed.key === "Q" || parsed.key === "c" || parsed.key === "C";
+  }
+
   /** The response pane's own Cancel button, shown only while a request is in flight. */
   function handleCancel(tabId: string): void {
     getResponseTab(state.response, tabId).abort?.();
@@ -285,10 +302,20 @@ export function createApp(options: CreateAppOptions): App {
    * or being dismissed without a choice (`ContextMenuDismissed`), and the
    * tab strip's keyboard shortcuts (`Ctrl+Tab`/`Ctrl+Shift+Tab`/`Ctrl+W` --
    * see `tabShortcutFrom`'s doc for why these are read here rather than
-   * through a `Tabs` node option) and the request bar's own `Ctrl+Enter`
-   * Send shortcut, read the same way for the same reason.
+   * through a `Tabs` node option), the request bar's own `Ctrl+Enter`
+   * Send shortcut, read the same way for the same reason, this app's own
+   * Ctrl+Q/Ctrl+C quit shortcut ({@link isQuitShortcut}), and Escape while
+   * the sidebar filter holds focus -- a plain, unscoped `KeyPressed`
+   * (unlike `Tree`/`TabBar`/..., a focused `Form` field's key events reach
+   * `onEvent` with no focus-scoped wrapper of their own), so `appInstance`'s
+   * own `_focusedId` is the only way to tell it came from the filter.
    */
   function onEvent(event: unknown): void {
+    const parsedKey = readKeyPressed(event);
+    if (parsedKey?.key === "Escape" && appInstance._focusedId === SIDEBAR_FILTER_FORM_ID) {
+      state.sidebar.filterText = "";
+      return;
+    }
     const activatedPath = readTreeRowActivated(event, SIDEBAR_TREE_ID);
     if (activatedPath !== null) {
       activateItemAtPath(state.collection.items, activatedPath, {
@@ -317,7 +344,6 @@ export function createApp(options: CreateAppOptions): App {
       }
       return;
     }
-    const parsedKey = readKeyPressed(event);
     const shortcut = tabShortcutFrom(parsedKey);
     if (shortcut === "next") {
       activateRelative(state.tabs, 1);
@@ -329,13 +355,20 @@ export function createApp(options: CreateAppOptions): App {
       }
     } else if (isSendShortcut(parsedKey) && state.tabs.activeId !== null) {
       handleSend(state.tabs.activeId);
+    } else if (isQuitShortcut(parsedKey)) {
+      appInstance.quit();
     }
   }
 
+  // `quitKeys` off: its default `q`/Escape (quit unless the focused widget
+  // takes the key) would otherwise quit the whole app out of a focused
+  // text field that doesn't claim Escape itself -- see `onEvent`'s own doc.
+  // `isQuitShortcut` reimplements the Ctrl+Q/Ctrl+C half that default also
+  // carried.
   if (options.width !== undefined && options.height !== undefined) {
-    appInstance = new App(options.width, options.height, { view, onEvent });
+    appInstance = new App(options.width, options.height, { view, onEvent, quitKeys: false });
   } else {
-    appInstance = new App({ view, onEvent });
+    appInstance = new App({ view, onEvent, quitKeys: false });
   }
   return appInstance;
 }
