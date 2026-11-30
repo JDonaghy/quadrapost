@@ -37,6 +37,13 @@
  * field itself holds focus never reaches this escape hatch at all -- it
  * commits the field like a plain `Enter` would. Reported upstream; the
  * Send button is this shortcut's only fully reliable trigger today.
+ *
+ * Escape leaves the URL field's text exactly as typed and gives up its
+ * keyboard focus, Bruno's own behaviour: `urlFormId` names the `Form`
+ * `TextInputField` wraps it in, and `src/app.ts`'s `onEvent` escape hatch
+ * matches Escape against that id (the field's own key events, like the
+ * sidebar filter's, carry no focus-scoped wrapper of their own) and calls
+ * its own `blurFocus`.
  */
 import { Button, Column, DropdownField, Form, List, Row, TextDisplay, TextInputField } from "@quadraui/node/app";
 import type { Node } from "@quadraui/node/app";

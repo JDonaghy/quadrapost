@@ -5,7 +5,7 @@ import { autoSelectedEnvironmentIndex, setActiveEnvironmentByIndex, unresolvedVa
 import { sendRequest } from "./http.ts";
 import { SHELL_SPLIT_ID, renderMainSplit, renderOrientationToggle, toggleResponseOrientation } from "./layout.ts";
 import type { Collection, KeyValuePair } from "./model.ts";
-import { isSendShortcut, renderRequestBar } from "./request_bar.ts";
+import { isSendShortcut, renderRequestBar, urlFormId } from "./request_bar.ts";
 import { getRequestPaneTab, mergeParamsFromUrl, removeRequestPaneTab, renderRequestPane, setBodyMode, urlWithParams } from "./request_pane.ts";
 import type { RequestPaneTabState } from "./request_pane.ts";
 import { getResponseTab, removeResponseTab, renderResponsePane } from "./response_pane.ts";
@@ -62,6 +62,22 @@ export function createApp(options: CreateAppOptions): App {
 
   function openContextMenu(position: Point): void {
     appInstance.actions.showOverlay("context_menu", { items: buildContextMenuItems() }, position);
+  }
+
+  /**
+   * Blurs whatever currently holds keyboard focus -- Escape on the URL
+   * field (`onEvent`'s own check below) or on a Params/Headers cell
+   * (`kv_table.ts`'s `onBlurRequested`), Bruno's own "Escape leaves the
+   * text, loses the field" behaviour. `QuiAppActions.setFocus` takes only a
+   * widget id, no dedicated "clear" case of its own; `""` is an id no
+   * `Form`/`CellGrid` this app ever builds carries (every real one is
+   * prefixed, e.g. `${tabId}:...`), so the engine's own next-render resync
+   * corrects it to "nothing focused" the same way a click on a
+   * since-removed widget would -- `setFocus`'s own doc spells out that
+   * exact case.
+   */
+  function blurFocus(): void {
+    appInstance.actions.setFocus("");
   }
 
   /**
@@ -289,6 +305,7 @@ export function createApp(options: CreateAppOptions): App {
           onSubTabChange: (subTab) => {
             pane.activeSubTab = subTab;
           },
+          onBlurRequested: blurFocus,
         });
         const responseState = getResponseTab(state.response, tab.id);
         const responsePane = renderResponsePane(tab.id, responseState, {
@@ -331,20 +348,31 @@ export function createApp(options: CreateAppOptions): App {
    * see `tabShortcutFrom`'s doc for why these are read here rather than
    * through a `Tabs` node option), the request bar's own `Ctrl+Enter`
    * Send shortcut, read the same way for the same reason, this app's own
-   * Ctrl+Q/Cmd+Q/Ctrl+C quit shortcut ({@link isQuitShortcut}), and Escape while
-   * the sidebar filter holds focus -- a plain, unscoped `KeyPressed`
-   * (unlike `Tree`/`TabBar`/..., a focused `Form` field's key events reach
-   * `onEvent` with no focus-scoped wrapper of their own), so `appInstance`'s
-   * own `_focusedId` is the only way to tell it came from the filter.
-   * `_focusedId` is a leading-underscore field `runtime.d.ts` itself calls
-   * "not actually private", meant for tests and REPLs -- there is no public
-   * getter for the focused widget, nor a focus-scoped `Form` key event, so
-   * this reads it anyway rather than losing the check entirely.
+   * Ctrl+Q/Cmd+Q/Ctrl+C quit shortcut ({@link isQuitShortcut}), Escape while
+   * the sidebar filter holds focus, and Escape while the active tab's own
+   * URL field holds focus ({@link blurFocus}) -- both a plain, unscoped
+   * `KeyPressed` (unlike `Tree`/`TabBar`/..., a focused `Form` field's key
+   * events reach `onEvent` with no focus-scoped wrapper of their own), so
+   * `appInstance`'s own `_focusedId` is the only way to tell which field it
+   * came from. `_focusedId` is a leading-underscore field `runtime.d.ts`
+   * itself calls "not actually private", meant for tests and REPLs -- there
+   * is no public getter for the focused widget, nor a focus-scoped `Form`
+   * key event, so this reads it anyway rather than losing the check
+   * entirely. A Params/Headers cell's own Escape never reaches here at all
+   * -- `kv_table.ts`'s own `onBlurRequested` doc explains why.
    */
   function onEvent(event: unknown): void {
     const parsedKey = readKeyPressed(event);
     if (parsedKey?.key === "Escape" && appInstance._focusedId === SIDEBAR_FILTER_FORM_ID) {
       state.sidebar.filterText = "";
+      return;
+    }
+    if (
+      parsedKey?.key === "Escape" &&
+      state.tabs.activeId !== null &&
+      appInstance._focusedId === urlFormId(state.tabs.activeId)
+    ) {
+      blurFocus();
       return;
     }
     const activatedPath = readTreeRowActivated(event, SIDEBAR_TREE_ID);

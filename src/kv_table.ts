@@ -89,6 +89,19 @@ export interface KvTableOptions {
   onGridStateChange(next: KvGridState): void;
   /** The full replacement row list, after any one row's edit, add (committing text into the trailing empty row) or delete. */
   onChange(rows: KeyValuePair[]): void;
+  /**
+   * Escape while a cell is mid-edit: `CellEditCancelled` fires `onEditCancel`
+   * below, claimed entirely by the grid -- the raw key never reaches
+   * `app.ts`'s own global `onEvent`, unlike a `Form` field's Escape (see
+   * that module's own doc). Reverting the edit alone leaves the cursor on
+   * the same cell, so the very next character typed would start a fresh
+   * edit right there (`CellEditStarted` fires on any typed character);
+   * Bruno's own "Escape blurs the field, text intact" needs the grid to
+   * give up keyboard focus too, which only the caller holding the `App`
+   * instance can do. Optional so `body_editor.ts`'s own form-url-encoded
+   * table -- out of this behaviour's scope today -- needn't supply it.
+   */
+  onBlurRequested?: () => void;
 }
 
 function rowAt(rows: readonly KeyValuePair[], index: number): KeyValuePair {
@@ -174,7 +187,10 @@ export function renderKvTable(rows: readonly KeyValuePair[], options: KvTableOpt
       }
       setGridState({ editing: null });
     },
-    onEditCancel: () => setGridState({ editing: null }),
+    onEditCancel: () => {
+      setGridState({ editing: null });
+      options.onBlurRequested?.();
+    },
   });
 
   if (rows.length === 0) {
