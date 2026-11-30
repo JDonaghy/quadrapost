@@ -1,0 +1,45 @@
+[Filter requests                      ]│GET ping×                                                                                                               
+▸ echo────────────────────────────────╮│                                                                                                                        
+▸ local                               ││                                                                                                                        
+▸ multipart                           ││[ Layout: Stacked ]                                                                                                     
+│ GET    ping                         ││ GET ▾     [{{host}}/ping ][ Send ]         No Environment │Send a request to see its response here.                    
+│                                     ││{{host}}/ping                                              │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││Params 0│Body│Headers 0│Auth│                              │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││ Enabled [x]                                               │                                                            
+│                                     ││ Key     [key                                             ]│                                                            
+│                                     ││ Value   [value                                           ]│                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+╰─────────────────────────────────────╯│                                                           │                                                            
+bruno-testbenchEnv: No Environment                                                                                                                    quadrapost
+

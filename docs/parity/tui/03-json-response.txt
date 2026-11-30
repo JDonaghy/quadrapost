@@ -1,0 +1,45 @@
+[Filter requests                      ]│GET ping×                                                                                                               
+▸ echo                                 │                                                                                                                        
+▸ local                                │                                                                                                                        
+▸ multipart                            │[ Layout: Stacked ]                                                                                                     
+  GET    ping                          │ GET ▾     [http://127.0. ][ Send ]         No Environment │200 OK   65 ms   39 B                                       
+                                       │http://127.0.0.1:34155/ping                                │Body│Headers 5│Timeline│                                    
+                                       │                                                           │                                                            
+                                       │                                                           │                                                            
+                                       │                                                           │{                                                          ░
+                                       │                                                           │  "ok": true,                                              ░
+                                       │                                                           │  "count": 2,                                              ░
+                                       │                                                           │  "items": [                                               ░
+                                       │                                                           │    "a",                                                   ░
+                                       │                                                           │    "b"                                                    ░
+                                       │                                                           │  ]                                                        ░
+                                       │                                                           │}                                                          ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │Params 0│Body│Headers 0│Auth│                              │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │ Enabled [x]                                               │                                                           ░
+                                       │ Key     [key                                             ]│                                                           ░
+                                       │ Value   [value                                           ]│                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+                                       │                                                           │                                                           ░
+bruno-testbenchEnv: No Environment                                                                Sent GET http://127.0.0.1:34155/ping · 200 OK, 65 msquadrapost
+

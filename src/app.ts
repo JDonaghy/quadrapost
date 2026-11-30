@@ -1,13 +1,15 @@
-import { App, Column, SidebarPanel, Split, StatusBar } from "@quadraui/node/app";
+import { App, Column, SidebarPanel, Split } from "@quadraui/node/app";
 import type { Renderable } from "@quadraui/node/app";
 import type { Point } from "@quadraui/node/wire";
 import { setActiveEnvironmentByIndex } from "./env.ts";
 import { sendRequest } from "./http.ts";
+import { SHELL_SPLIT_ID, renderMainSplit, toggleResponseOrientation } from "./layout.ts";
 import type { Collection, KeyValuePair } from "./model.ts";
 import { isSendShortcut, renderRequestBar } from "./request_bar.ts";
 import { getRequestPaneTab, mergeParamsFromUrl, removeRequestPaneTab, renderRequestPane, setBodyMode, urlWithParams } from "./request_pane.ts";
 import type { RequestPaneTabState } from "./request_pane.ts";
 import { getResponseTab, removeResponseTab, renderResponsePane } from "./response_pane.ts";
+import { renderStatusBar, statusBarInfo } from "./status_bar.ts";
 import {
   CONTEXT_MENU_OPEN_ID,
   SIDEBAR_TREE_ID,
@@ -33,12 +35,6 @@ import {
 import type { OpenTab } from "./tabs.ts";
 import { createAppState } from "./state.ts";
 import type { AppState } from "./state.ts";
-
-/** The status bar's one-row height in portable pixels (a TUI row is 16px tall). */
-const STATUS_BAR_HEIGHT = 16;
-
-const STATUS_TEXT_COLOR = { r: 255, g: 255, b: 255, a: 255 };
-const STATUS_BG_COLOR = { r: 30, g: 30, b: 30, a: 255 };
 
 export interface CreateAppOptions {
   /** Headless grid width in cells, for a fixed-size test run. Omit for a real `runTui`/`runNative` session, which sizes to the real terminal/window. */
@@ -222,21 +218,13 @@ export function createApp(options: CreateAppOptions): App {
             responseState.activeSubTab = subTab;
           },
         });
-        return Split(Column([requestBar, requestPane]), responsePane, {
-          id: `${tab.id}:response-split`,
-          orientation: "vertical",
-          ratio: 0.7,
+        return renderMainSplit(tab.id, Column([requestBar, requestPane]), responsePane, state.layout.responseOrientation, {
+          onToggleOrientation: () => toggleResponseOrientation(state.layout),
         });
       },
     });
-    const body = Split(sidebar, main, { id: "shell-split", ratio: 0.25 });
-    const sent = state.lastSendRequest;
-    const rightSegments = sent === null ? [] : [{ text: `Sent ${sent.method} ${sent.url}`, fg: STATUS_TEXT_COLOR, bg: STATUS_BG_COLOR }];
-    const statusBar = StatusBar(
-      [{ text: "quadrapost", fg: STATUS_TEXT_COLOR, bg: STATUS_BG_COLOR }],
-      rightSegments,
-      { id: "status-bar", size: STATUS_BAR_HEIGHT },
-    );
+    const body = Split(sidebar, main, { id: SHELL_SPLIT_ID, ratio: 0.25 });
+    const statusBar = renderStatusBar(statusBarInfo(state));
     return Column([body, statusBar]);
   }
 
