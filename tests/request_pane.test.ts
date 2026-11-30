@@ -22,16 +22,22 @@ function openParamsAndHeaders(h: Awaited<ReturnType<typeof boot>>): void {
   h.clickText("params and headers");
 }
 
-/** The `CellEditStarted` -> `CellEditChanged` -> `CellEditCommitted` cycle a real inline edit of one grid cell drives. */
+/**
+ * The full `CellEditStarted` -> `CellEditChanged` -> `CellEditCommitted`
+ * cycle a real inline edit of one grid cell drives. `begin_typing` always
+ * seeds `CellEditStarted`'s own `edit` with the character that started the
+ * edit, never an empty string, so this does too.
+ */
 function commitCell(h: Awaited<ReturnType<typeof boot>>, gridId: string, row: number, col: number, text: string): void {
-  h.dispatch({ CellGrid: [gridId, { CellEditStarted: { row, col, edit: { text: "" } } }] });
+  const firstChar = text.charAt(0);
+  h.dispatch({ CellGrid: [gridId, { CellEditStarted: { row, col, edit: { text: firstChar, cursor: firstChar.length } } }] });
   h.dispatch({ CellGrid: [gridId, { CellEditChanged: { row, col, edit: { text, cursor: text.length } } }] });
   h.dispatch({ CellGrid: [gridId, { CellEditCommitted: { row, col, text } }] });
 }
 
-/** The `CellEditStarted` a typed character/F2/Enter sends on the enabled column -- toggles without ever entering a real text edit. */
+/** The `CellEditStarted` a typed character sends on the enabled column -- toggles without ever entering a real text edit. */
 function toggleEnabled(h: Awaited<ReturnType<typeof boot>>, gridId: string, row: number): void {
-  h.dispatch({ CellGrid: [gridId, { CellEditStarted: { row, col: KV_COL_ENABLED, edit: { text: "" } } }] });
+  h.dispatch({ CellGrid: [gridId, { CellEditStarted: { row, col: KV_COL_ENABLED, edit: { text: "a", cursor: 1 } } }] });
 }
 
 function gridCells(h: Awaited<ReturnType<typeof boot>>, gridId: string): { text: string }[][] {
@@ -227,6 +233,33 @@ test("Tab moves the cursor across a row's own cells, and Shift+Tab moves back", 
       CellGrid: [paramsGrid, { Navigated: { cursor: [0, KV_COL_KEY], selection_anchor: null, row_scroll: 0, col_scroll: 0 } }],
     });
     assert.deepEqual(h.find({ id: paramsGrid }).get("cursor"), [0, KV_COL_KEY]);
+  } finally {
+    h.close();
+  }
+});
+
+test("clicking a param's value, typing and pressing Tab commits the value and lands the cursor on the next cell", async () => {
+  const h = await bootWide();
+  try {
+    openParamsAndHeaders(h);
+    const paramsGrid = kvGridId(paramsIdPrefix(PARAMS_HEADERS_TAB_ID));
+
+    // "bruno" also paints in the URL field above the grid (the fixture's
+    // query string is `q=bruno`) and in the status bar's environment name,
+    // so the grid's own occurrence -- the second on screen, reading order
+    // top to bottom -- needs picking out explicitly.
+    h.clickText("bruno", 1);
+    assert.deepEqual(h.find({ id: paramsGrid }).get("cursor"), [0, KV_COL_VALUE]);
+
+    h.type("X");
+    h.press("Tab");
+
+    // If `setGridState` merged this patch into the stale render-time
+    // snapshot instead of the latest state, this would read back
+    // [0, KV_COL_VALUE] -- the cell Tab was pressed from -- instead of
+    // wrapping to the next row's enabled column.
+    assert.deepEqual(h.find({ id: paramsGrid }).get("cursor"), [1, KV_COL_ENABLED]);
+    assert.equal(gridCells(h, paramsGrid)[0]![KV_COL_VALUE]!.text, "X");
   } finally {
     h.close();
   }

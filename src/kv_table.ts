@@ -18,13 +18,18 @@
  *
  * Column 0 is the enabled flag. `CellGrid`'s own `Cell` is plain styled
  * text -- there is no checkbox cell kind -- so it paints as `"[x]"`/`"[ ]"`,
- * the same text-cell encoding a spreadsheet itself would use for a boolean
- * column; this is the grid's own real data model, not a hand-drawn stand-in
- * for a missing widget kind. Toggling it never goes through a real inline
- * text edit: any key that would normally start one (`CellEditStarted`,
- * fired on a typed character, F2 or Enter) flips the row's `enabled` flag
- * instead and the app never echoes back an `editing` state for that column,
- * so the grid never actually shows an edit box there.
+ * the nearest honest text encoding available; `CellGrid` having no
+ * checkbox/toggle cell kind, which Bruno's Params/Headers tables use, is a
+ * quadraui gap. Toggling it never goes through a real inline text edit:
+ * `CellEditStarted` -- which 0.13's engine fires only on a typed character,
+ * not F2 (`CellEditRequested`, unhandled by this grid) or Enter with no
+ * edit active (just moves the cursor) -- flips the row's `enabled` flag
+ * instead, and the app never echoes back an `editing` state for that
+ * column, so the grid never actually shows an edit box there. A mouse
+ * click only navigates onto the cell, so there is no way to toggle it
+ * without a keyboard at all; Bruno toggles its checkbox on click, so this
+ * is a second quadraui gap (`CellGrid` has no per-cell click/activate
+ * event distinct from navigating into the cell).
  *
  * A trailing always-present empty row is this table's own "new row"
  * affordance, same as before `CellGrid`: committing non-empty text into its
@@ -115,12 +120,21 @@ function enabledCellText(enabled: boolean): string {
  * per real row alongside it.
  */
 export function renderKvTable(rows: readonly KeyValuePair[], options: KvTableOptions): Node {
-  const { gridState } = options;
   const allRows = [...rows, EMPTY_ROW];
   const cells = allRows.map((row) => [enabledCellText(row.enabled), row.name, row.value]);
 
+  // A single key press during an edit can make the engine dispatch two
+  // events back to back -- `Navigated` then `CellEditCommitted` -- with no
+  // render between them (`handle_key_editing`'s `commit_and` in
+  // `cell_grid.rs`, dispatched straight through `engine.rs`). Both events
+  // reach the callbacks built by *this* render, so merging each patch into
+  // the render-time `options.gridState` would let the second event's patch
+  // stomp the first event's write with stale data. `current` tracks the
+  // latest state across both calls instead.
+  let current = options.gridState;
   const setGridState = (patch: Partial<KvGridState>): void => {
-    options.onGridStateChange({ ...gridState, ...patch });
+    current = { ...current, ...patch };
+    options.onGridStateChange(current);
   };
 
   const grid = CellGrid(cells, {
@@ -129,11 +143,11 @@ export function renderKvTable(rows: readonly KeyValuePair[], options: KvTableOpt
     colCount: 3,
     colWidths: { [KV_COL_ENABLED]: 5 },
     columnSeparators: true,
-    cursor: gridState.cursor,
-    selectionAnchor: gridState.selectionAnchor,
-    rowScroll: gridState.rowScroll,
-    colScroll: gridState.colScroll,
-    editing: gridState.editing,
+    cursor: current.cursor,
+    selectionAnchor: current.selectionAnchor,
+    rowScroll: current.rowScroll,
+    colScroll: current.colScroll,
+    editing: current.editing,
     size: "1fr",
     onNavigate: (cursor, selectionAnchor, rowScroll, colScroll) =>
       setGridState({ cursor, selectionAnchor, rowScroll, colScroll }),
