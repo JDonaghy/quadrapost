@@ -25,6 +25,28 @@ test("Ctrl+Q quits", async () => {
   }
 });
 
+test("Cmd+Q quits (the --gui/macOS shortcut, wire's meta mapped to cmd)", async () => {
+  const h = await boot();
+  try {
+    assert.equal(h.step(), true);
+    h.press("q", { meta: true });
+    assert.equal(h.step(), false);
+  } finally {
+    h.close();
+  }
+});
+
+test("Ctrl+C quits", async () => {
+  const h = await boot();
+  try {
+    assert.equal(h.step(), true);
+    h.press("c", { ctrl: true });
+    assert.equal(h.step(), false);
+  } finally {
+    h.close();
+  }
+});
+
 test("a plain q does not quit", async () => {
   const h = await boot();
   try {

@@ -183,19 +183,23 @@ export function createApp(options: CreateAppOptions): App {
   }
 
   /**
-   * Whether a parsed key press is this app's own quit shortcut: Ctrl+Q
-   * (Cmd+Q in `--gui` on macOS, reported through the same `ctrl` flag --
-   * see `tabs.ts`'s `ParsedKeyPress` doc) or Ctrl+C. Default `quitKeys` is
-   * off (see the `App` construction below), so both are reimplemented
-   * here instead -- Ctrl+C only ever reaches this far when no focused
-   * text field has already claimed it for itself, the same "unless a
-   * focused text field takes it" exception the native default carried.
+   * Whether a parsed key press is this app's own quit shortcut: Ctrl+Q or
+   * Cmd+Q (Cmd+Q in `--gui` on macOS, reported through its own `cmd` flag
+   * -- a separate `Modifiers` field from `ctrl`, see `tabs.ts`'s
+   * `ParsedKeyPress` doc), or Ctrl+C. Default `quitKeys` is off (see the
+   * `App` construction below), so all three are reimplemented here
+   * instead -- Ctrl+C only ever reaches this far when no focused text
+   * field has already claimed it for itself, the same "unless a focused
+   * text field takes it" exception the native default carried.
    */
   function isQuitShortcut(parsed: ParsedKeyPress | null): boolean {
-    if (parsed === null || !parsed.ctrl) {
+    if (parsed === null) {
       return false;
     }
-    return parsed.key === "q" || parsed.key === "Q" || parsed.key === "c" || parsed.key === "C";
+    if (parsed.ctrl && (parsed.key === "c" || parsed.key === "C")) {
+      return true;
+    }
+    return (parsed.ctrl || parsed.cmd) && (parsed.key === "q" || parsed.key === "Q");
   }
 
   /** The response pane's own Cancel button, shown only while a request is in flight. */
@@ -304,11 +308,15 @@ export function createApp(options: CreateAppOptions): App {
    * see `tabShortcutFrom`'s doc for why these are read here rather than
    * through a `Tabs` node option), the request bar's own `Ctrl+Enter`
    * Send shortcut, read the same way for the same reason, this app's own
-   * Ctrl+Q/Ctrl+C quit shortcut ({@link isQuitShortcut}), and Escape while
+   * Ctrl+Q/Cmd+Q/Ctrl+C quit shortcut ({@link isQuitShortcut}), and Escape while
    * the sidebar filter holds focus -- a plain, unscoped `KeyPressed`
    * (unlike `Tree`/`TabBar`/..., a focused `Form` field's key events reach
    * `onEvent` with no focus-scoped wrapper of their own), so `appInstance`'s
    * own `_focusedId` is the only way to tell it came from the filter.
+   * `_focusedId` is a leading-underscore field `runtime.d.ts` itself calls
+   * "not actually private", meant for tests and REPLs -- there is no public
+   * getter for the focused widget, nor a focus-scoped `Form` key event, so
+   * this reads it anyway rather than losing the check entirely.
    */
   function onEvent(event: unknown): void {
     const parsedKey = readKeyPressed(event);
@@ -363,7 +371,7 @@ export function createApp(options: CreateAppOptions): App {
   // `quitKeys` off: its default `q`/Escape (quit unless the focused widget
   // takes the key) would otherwise quit the whole app out of a focused
   // text field that doesn't claim Escape itself -- see `onEvent`'s own doc.
-  // `isQuitShortcut` reimplements the Ctrl+Q/Ctrl+C half that default also
+  // `isQuitShortcut` reimplements the Ctrl+Q/Cmd+Q/Ctrl+C half that default also
   // carried.
   if (options.width !== undefined && options.height !== undefined) {
     appInstance = new App(options.width, options.height, { view, onEvent, quitKeys: false });
