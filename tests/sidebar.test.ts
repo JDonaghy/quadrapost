@@ -142,6 +142,33 @@ test("clearing the filter restores the unfiltered tree", async () => {
   }
 });
 
+test("Escape in the filter clears it instead of quitting the app", async () => {
+  const h = await boot();
+  try {
+    h.find({ id: SIDEBAR_FILTER_FORM_ID }).focus();
+    h.type("ping");
+    assert.deepEqual(h.find({ id: SIDEBAR_TREE_ID }).rowTexts, ["GET     ping"]);
+    h.press("Escape");
+    assert.equal(h.step(), true);
+    assert.deepEqual(h.find({ id: SIDEBAR_TREE_ID }).rowTexts, ["echo", "local", "multipart", "GET     ping"]);
+  } finally {
+    h.close();
+  }
+});
+
+test("a plain q typed into the filter appears in it instead of quitting", async () => {
+  const h = await boot();
+  try {
+    h.find({ id: SIDEBAR_FILTER_FORM_ID }).focus();
+    h.type("q");
+    assert.equal(h.step(), true);
+    const fields = h.find({ id: SIDEBAR_FILTER_FORM_ID }).get("fields") as Array<{ kind: { TextInput?: { value: string } } }>;
+    assert.equal(fields[0].kind.TextInput?.value, "q");
+  } finally {
+    h.close();
+  }
+});
+
 test("a right-click on a request row opens a context menu through quadraui's own overlay, and clicking Open opens it", async () => {
   const h = await boot();
   try {

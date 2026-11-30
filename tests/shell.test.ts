@@ -13,3 +13,34 @@ test("the app shell renders the sidebar and a status bar", async () => {
     h.close();
   }
 });
+
+test("Ctrl+Q quits", async () => {
+  const h = await boot();
+  try {
+    assert.equal(h.step(), true);
+    h.press("q", { ctrl: true });
+    assert.equal(h.step(), false);
+  } finally {
+    h.close();
+  }
+});
+
+test("a plain q does not quit", async () => {
+  const h = await boot();
+  try {
+    h.press("q");
+    assert.equal(h.step(), true);
+  } finally {
+    h.close();
+  }
+});
+
+test("Escape with nothing focused does not quit", async () => {
+  const h = await boot();
+  try {
+    h.press("Escape");
+    assert.equal(h.step(), true);
+  } finally {
+    h.close();
+  }
+});
