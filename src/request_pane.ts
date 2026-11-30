@@ -218,11 +218,12 @@ export function renderRequestPane(tabId: string, pane: RequestPaneTabState, call
   return Tabs(tabs, {
     id: subTabsId(tabId),
     activeIndex,
-    // `request_bar.ts`'s own `renderRequestBar` sizes itself to `"content"`
-    // as this strip's sibling in `src/app.ts`'s own `Column`, so this is
-    // the one unsized item there and claims every row that leaves free --
-    // explicit here rather than left to default so a reader doesn't have
-    // to cross-check the sibling to see where the rest of the height goes.
+    // This strip fills its own request-side half of `src/layout.ts`'s own
+    // request|response `Split` -- `src/app.ts` stacks that `Split` (with
+    // this as its request side) directly under `request_bar.ts`'s own
+    // `renderRequestBar`, which sizes itself to `"content"` one level up.
+    // Explicit here rather than left to default so a reader doesn't have
+    // to cross-check that sibling to see where the rest of the height goes.
     size: "1fr",
     onActivate: (index) => {
       const kind = SUB_TAB_ORDER[index];

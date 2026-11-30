@@ -16,12 +16,15 @@
  * see `docs/parity/GAPS.md` for why this is a best-effort guess rather than
  * a verified match to Bruno's own default, unavailable to check from this
  * checkout) and stacked (`"vertical"`) -- through a small button {@link
- * renderMainSplit} places above the split itself. `LayoutState.
- * responseOrientation` is one value shared by every open tab (treated here
- * as a single app-wide preference, not a per-tab one, the simpler of the
- * two readings of "toggles between horizontal and vertical" this issue
- * could mean), held in `src/state.ts`'s `AppState` and flipped by {@link
- * toggleResponseOrientation}; `src/app.ts` is the only writer.
+ * renderOrientationToggle} builds on its own. `src/app.ts` stacks that
+ * button above the request bar (not between the bar and `renderMainSplit`'s
+ * own `Split`), so the request pane's sub-tabs still land on the row
+ * directly below the bar. `LayoutState.responseOrientation` is one value
+ * shared by every open tab (treated here as a single app-wide preference,
+ * not a per-tab one, the simpler of the two readings of "toggles between
+ * horizontal and vertical" this issue could mean), held in `src/state.ts`'s
+ * `AppState` and flipped by {@link toggleResponseOrientation}; `src/app.ts`
+ * is the only writer.
  *
  * Toggling orientation keeps the same `responseSplitId(tabId)`, so a ratio
  * a user already dragged in one orientation carries over as the starting
@@ -30,7 +33,7 @@
  * by this id alone, and giving each orientation its own remembered ratio
  * per tab would need a second id per tab this module doesn't track.
  */
-import { Button, Column, Split } from "@quadraui/node/app";
+import { Button, Split } from "@quadraui/node/app";
 import type { Node } from "@quadraui/node/app";
 
 /** The sidebar | main split's own stable id -- built once, never per-tab. */
@@ -76,27 +79,28 @@ export interface MainSplitCallbacks {
 }
 
 /**
- * One open tab's request | response area: the orientation toggle button on
- * its own row, then the resizable `Split` itself. `tabId` keys both the
- * button's and the split's own id, so each open tab keeps its own dragged
- * ratio (the orientation itself is shared -- see this module's own doc).
+ * The request | response orientation toggle button on its own, for
+ * `src/app.ts` to stack above the request bar -- see this module's own doc
+ * for why it sits there rather than between the bar and {@link
+ * renderMainSplit}'s own `Split`.
  */
-export function renderMainSplit(
-  tabId: string,
-  requestSide: Node,
-  responseSide: Node,
-  orientation: ResponseOrientation,
-  callbacks: MainSplitCallbacks,
-): Node {
-  const toggle = Button(orientationToggleLabel(orientation), {
+export function renderOrientationToggle(tabId: string, orientation: ResponseOrientation, callbacks: MainSplitCallbacks): Node {
+  return Button(orientationToggleLabel(orientation), {
     id: orientationToggleButtonId(tabId),
     onClick: callbacks.onToggleOrientation,
     size: "content",
   });
-  const split = Split(requestSide, responseSide, {
+}
+
+/**
+ * One open tab's resizable request | response `Split` itself -- `tabId`
+ * keys its own id, so each open tab keeps its own dragged ratio (the
+ * orientation itself is shared -- see this module's own doc).
+ */
+export function renderMainSplit(tabId: string, requestSide: Node, responseSide: Node, orientation: ResponseOrientation): Node {
+  return Split(requestSide, responseSide, {
     id: responseSplitId(tabId),
     orientation,
     ratio: defaultRatio(orientation),
   });
-  return Column([toggle, split]);
 }

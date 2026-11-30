@@ -99,44 +99,38 @@ test("the URL renders exactly once, and in full once it fits the row's free widt
   }
 });
 
-test("the URL field stretches well past its old ~15-character cap, even when the full URL still doesn't fit", async () => {
+test("the URL field stretches well past its old ~15-character cap, showing a longer URL in full", async () => {
   const h = await boot({ width: 160, height: 45 });
   try {
     h.clickText("echo");
-    h.clickText("echo json"); // url: {{host}}/api/echo/json -- truncated at "{{host}}/api/ " before this fix
+    h.clickText("echo json"); // url: {{host}}/api/echo/json, 22 characters -- truncated at "{{host}}/api/ " before this fix
 
-    // Still too long for this row's own free width to show in full (a
-    // genuinely narrow split, not this field's own fault -- see this
-    // test file's own 100x30 case below for the field getting none at
-    // all), but it now reaches "echo", 18 characters in, well past the
-    // ~15-character cutoff three evenly-split, fixed-width siblings used
-    // to leave it. Never a second, duplicate copy either way.
-    assert.ok(h.contains("{{host}}/api/echo"));
-    assert.equal(h.locateAll("{{host}}/api/echo/json").length, 0);
+    // The request bar now spans this tab's whole content width (above the
+    // request|response `Split`, not squeezed into its request-side half),
+    // so even this longer URL fits in full, with real width left over
+    // besides -- never a second, duplicate copy either way.
+    assert.equal(h.locateAll("{{host}}/api/echo/json").length, 1);
   } finally {
     h.close();
   }
 });
 
-test("the URL never renders twice at 100x30, even once the row's fixed-width chrome leaves it no free width at all", async () => {
+test("the URL field keeps a usable width even at 100x30, where the method/Send/environment chrome used to claim the whole row", async () => {
   const h = await boot({ width: 100, height: 30 });
   try {
     h.clickText("ping");
 
-    // Under "No Environment" (the widest choice, and the default), the
-    // method dropdown/Send button/environment picker's own combined
-    // natural width already claims this whole row at this width,
-    // confirmed against a running harness, leaving the URL field no free
-    // width at all rather than a squeeze it could still show something
-    // in -- and still never a duplicate full copy of it elsewhere.
-    assert.equal(h.contains("{{host}}/ping"), false);
-    assert.equal(h.locateAll("{{host}}/ping").length, 0);
+    // Before this fix, the request bar lived inside the request|response
+    // split's own request-side half, so at 100x30 the method dropdown,
+    // Send button and "No Environment ▾" picker's combined natural width
+    // already claimed that whole (narrower) row, leaving the URL field no
+    // free width at all. Now that the bar spans the tab's whole content
+    // width instead, the URL shows in full even here, under the widest
+    // environment choice (the default) -- and still never a duplicate copy.
+    assert.equal(h.locateAll("{{host}}/ping").length, 1);
 
-    // A shorter environment name frees enough of that fixed width back
-    // for the field to show part of the URL again.
     pickEnvironment(h, PING_TAB_ID, "Local");
-    assert.ok(h.contains("{{ho"));
-    assert.equal(h.locateAll("{{host}}/ping").length <= 1, true);
+    assert.equal(h.locateAll("{{host}}/ping").length, 1);
   } finally {
     h.close();
   }
