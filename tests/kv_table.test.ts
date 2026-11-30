@@ -18,7 +18,15 @@ import type { KeyValuePair } from "../src/model.ts";
 const PREFIX = "tbl";
 const GRID_ID = kvGridId(PREFIX);
 
-/** Boots a standalone harness around one `renderKvTable`, backed by a plain mutable array -- the same closure-over-local-state shape `src/app.ts` itself uses, just without the rest of the app around it. */
+/**
+ * Boots a standalone harness around one `renderKvTable`, backed by a plain
+ * mutable array -- the same closure-over-local-state shape `src/app.ts`
+ * itself uses, just without the rest of the app around it. `onBlurRequested`
+ * is wired to the same `actions.setFocus("")` call `src/app.ts`'s own
+ * `blurFocus` makes -- `app` is read only from inside that callback, which
+ * never runs during this same construction, the same forward-reference
+ * safety `src/app.ts`'s own `appInstance` relies on.
+ */
 function boot(initialRows: KeyValuePair[]): { h: Harness; rows: () => KeyValuePair[]; gridState: () => KvGridState } {
   let rows = initialRows;
   let gridState = createKvGridState();
@@ -32,6 +40,9 @@ function boot(initialRows: KeyValuePair[]): { h: Harness; rows: () => KeyValuePa
         },
         onChange: (next) => {
           rows = next;
+        },
+        onBlurRequested: () => {
+          app.actions.setFocus("");
         },
       }),
     onEvent: () => {},
@@ -188,6 +199,31 @@ test("clicking a cell, typing and pressing Tab commits the edit and advances the
     // back, this would instead read back [0, KV_COL_VALUE], the cell Tab
     // was pressed from.
     assert.deepEqual(h.find({ id: GRID_ID }).get("cursor"), [1, KV_COL_ENABLED]);
+  } finally {
+    h.close();
+  }
+});
+
+test("Escape while editing a key cell reverts the edit and blurs the grid, so the next keystroke is not inserted", () => {
+  const { h, rows } = boot([{ name: "limit", value: "10", enabled: true }]);
+  try {
+    // nth 1: occurrence 0 is this row's own "Delete limit" button label
+    // (painted above the grid in this fixed-size harness), which also
+    // contains "limit" as a substring.
+    h.clickText("limit", 1);
+    assert.deepEqual(h.find({ id: GRID_ID }).get("cursor"), [0, KV_COL_KEY]);
+
+    h.type("x");
+    h.press("Escape");
+    assert.deepEqual(rows(), [{ name: "limit", value: "10", enabled: true }]);
+    assert.equal(h.find({ id: GRID_ID }).get("editing"), null);
+
+    // Blurred, not just reverted -- a key typed right after Escape must not
+    // restart an edit on the same cell (`CellEditStarted` fires on any
+    // typed character while the grid still holds focus).
+    h.press("y");
+    assert.deepEqual(rows(), [{ name: "limit", value: "10", enabled: true }]);
+    assert.equal(h.find({ id: GRID_ID }).get("editing"), null);
   } finally {
     h.close();
   }

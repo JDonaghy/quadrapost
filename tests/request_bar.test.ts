@@ -88,6 +88,24 @@ test("editing the URL field marks the tab dirty and updates its own value", asyn
   }
 });
 
+test("Escape blurs the URL field: its text stays as typed, and the next keystroke is not inserted", async () => {
+  const h = await boot();
+  try {
+    h.clickText("ping");
+    h.find({ id: urlFormId(PING_TAB_ID) }).focus();
+    h.type("/more");
+    assert.equal(textFieldValue(h, urlFormId(PING_TAB_ID)), "{{host}}/ping/more");
+
+    h.press("Escape");
+    assert.equal(textFieldValue(h, urlFormId(PING_TAB_ID)), "{{host}}/ping/more");
+
+    h.press("x");
+    assert.equal(textFieldValue(h, urlFormId(PING_TAB_ID)), "{{host}}/ping/more");
+  } finally {
+    h.close();
+  }
+});
+
 test("the URL renders exactly once, and in full once it fits the row's free width", async () => {
   const h = await boot({ width: 160, height: 45 });
   try {

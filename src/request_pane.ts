@@ -205,6 +205,8 @@ export interface RequestPaneCallbacks {
   onBodyFieldsChange(fields: KeyValuePair[]): void;
   onBodyFieldsGridStateChange(next: KvGridState): void;
   onSubTabChange(subTab: SubTabKind): void;
+  /** Escape cancelling a Params/Headers cell's in-progress edit -- `kv_table.ts`'s own `onBlurRequested` doc explains why that grid needs this on top of reverting the text. */
+  onBlurRequested(): void;
 }
 
 /** Builds the sub-tab strip -- Params/Body/Headers/Auth, each with its own content already built -- for one open tab. */
@@ -217,12 +219,14 @@ export function renderRequestPane(tabId: string, pane: RequestPaneTabState, call
             gridState: pane.paramsGrid,
             onGridStateChange: callbacks.onParamsGridStateChange,
             onChange: callbacks.onParamsChange,
+            onBlurRequested: callbacks.onBlurRequested,
           })
         : kind === "headers"
           ? renderKvTable(pane.headers, {
               idPrefix: headersIdPrefix(tabId),
               gridState: pane.headersGrid,
               onGridStateChange: callbacks.onHeadersGridStateChange,
+              onBlurRequested: callbacks.onBlurRequested,
               onChange: callbacks.onHeadersChange,
             })
           : kind === "body"
