@@ -1,7 +1,7 @@
 import { App, Column, SidebarPanel, Split } from "@quadraui/node/app";
 import type { Renderable } from "@quadraui/node/app";
 import type { Point } from "@quadraui/node/wire";
-import { setActiveEnvironmentByIndex } from "./env.ts";
+import { autoSelectedEnvironmentIndex, setActiveEnvironmentByIndex, unresolvedVariableNames, unresolvedVariablesMessage } from "./env.ts";
 import { sendRequest } from "./http.ts";
 import { SHELL_SPLIT_ID, renderMainSplit, toggleResponseOrientation } from "./layout.ts";
 import type { Collection, KeyValuePair } from "./model.ts";
@@ -48,6 +48,10 @@ export interface CreateAppOptions {
 /** Builds the quadrapost app shell, ready for `runTui()`/`runNative()` or a test harness. */
 export function createApp(options: CreateAppOptions): App {
   const state: AppState = createAppState(options.collection);
+  // A collection with exactly one environment starts with it already
+  // active -- otherwise every `{{var}}` token stays unresolved until the
+  // operator finds the picker and chooses it by hand.
+  setActiveEnvironmentByIndex(state.env, state.collection.environments, autoSelectedEnvironmentIndex(state.collection.environments));
 
   // Assigned right after `new App(...)` below returns; only ever read from
   // inside a callback the view registers, which never runs during that
@@ -88,15 +92,35 @@ export function createApp(options: CreateAppOptions): App {
    * wakes a live `runTui()`/`runNative()` session so it repaints without
    * waiting for the next real keypress; a test instead calls
    * `Harness.refresh()` after awaiting the same promise directly.
+   *
+   * A `{{var}}` token the active environment doesn't define never reaches
+   * `sendRequest` at all -- `fetch` would otherwise fail to parse the URL
+   * with a raw "Failed to parse URL from {{host}}/..." error, the same
+   * message `request_bar.ts`'s own highlighting tried (and, on its own,
+   * failed) to warn about before Send. This settles the response pane
+   * straight into the same `"error"` state a real send failure would, with
+   * `unresolvedVariablesMessage`'s own text standing in for that parse
+   * error.
    */
   function handleSend(tabId: string): void {
     const tab = state.tabs.open.find((candidate) => candidate.id === tabId);
     if (tab === undefined) {
       return;
     }
+    const responseState = getResponseTab(state.response, tabId);
+    const unresolvedMessage = unresolvedVariablesMessage(unresolvedVariableNames(tab.url, state.collection.environments, state.env.activeName));
+    if (unresolvedMessage !== null) {
+      responseState.generation += 1;
+      responseState.status = "error";
+      responseState.request = { method: tab.method, url: tab.url };
+      responseState.result = null;
+      responseState.errorMessage = unresolvedMessage;
+      responseState.abort = null;
+      state.lastSendRequest = { tabId, method: tab.method, url: tab.url, status: "error", elapsedMs: null, resultLabel: null };
+      return;
+    }
     state.lastSendRequest = { tabId, method: tab.method, url: tab.url, status: "sending", elapsedMs: null, resultLabel: null };
     const pane = getRequestPaneTab(state.requestPane, tab);
-    const responseState = getResponseTab(state.response, tabId);
     responseState.generation += 1;
     const generation = responseState.generation;
     responseState.status = "sending";
@@ -213,6 +237,9 @@ export function createApp(options: CreateAppOptions): App {
           onUrlChange: (id, value) => handleUrlChange(id, value),
           onSend: (id) => handleSend(id),
           onEnvironmentChange: (selectedIdx) => setActiveEnvironmentByIndex(state.env, state.collection.environments, selectedIdx),
+          onEnvironmentPickerOpenChange: (open) => {
+            state.env.pickerOpen = open;
+          },
         });
         const pane = getRequestPaneTab(state.requestPane, tab);
         const requestPane = renderRequestPane(tab.id, pane, {
