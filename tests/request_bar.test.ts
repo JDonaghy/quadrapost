@@ -22,23 +22,11 @@ import {
   methodFieldId,
   sendButtonId,
   urlFormId,
-  urlPreviewId,
 } from "../src/request_bar.ts";
 import { TABS_STRIP_ID } from "../src/tabs.ts";
 import type { Collection } from "../src/model.ts";
 
 const PING_TAB_ID = "tab:3";
-
-function spans(h: Awaited<ReturnType<typeof boot>>, id: string): Array<Record<string, unknown>> {
-  return h.find({ id }).descriptor.lines[0].spans;
-}
-
-/** Reconstructs a `TextDisplay`'s first line as plain text, by concatenating its spans directly -- `Widget.textOf` joins every readable piece with a space, which would put one between adjacent spans that have none in the real text. */
-function previewText(h: Awaited<ReturnType<typeof boot>>, id: string): string {
-  return spans(h, id)
-    .map((span) => span.text as string)
-    .join("");
-}
 
 /** The current value of a single-field `Form` built by `TextInputField` -- a field has no widget of its own `find()` can locate (it isn't a layout-tree node), so this reads it off the `Form`'s own descriptor instead. */
 function textFieldValue(h: Awaited<ReturnType<typeof boot>>, formId: string): string {
@@ -84,33 +72,83 @@ test("changing the method dropdown updates the tab's badge and marks it dirty", 
   }
 });
 
-test("editing the URL field marks the tab dirty and updates the highlighted preview", async () => {
+test("editing the URL field marks the tab dirty and updates its own value", async () => {
   const h = await boot();
   try {
     h.clickText("ping");
-    assert.equal(previewText(h, urlPreviewId(PING_TAB_ID)), "{{host}}/ping");
+    assert.equal(textFieldValue(h, urlFormId(PING_TAB_ID)), "{{host}}/ping");
 
     h.find({ id: urlFormId(PING_TAB_ID) }).focus();
     h.type("/more");
 
     assert.equal(h.find({ id: TABS_STRIP_ID }).tabs[0]!.descriptor.is_dirty, true);
     assert.equal(textFieldValue(h, urlFormId(PING_TAB_ID)), "{{host}}/ping/more");
-    assert.equal(previewText(h, urlPreviewId(PING_TAB_ID)), "{{host}}/ping/more");
   } finally {
     h.close();
   }
 });
 
-test("the environment picker opens a list on click, and choosing an entry both selects it and changes a token's highlight", async () => {
+test("the URL renders exactly once, and in full once it fits the row's free width", async () => {
+  const h = await boot({ width: 160, height: 45 });
+  try {
+    h.clickText("ping"); // url: {{host}}/ping -- fits comfortably once this fix frees the row's width for it
+
+    assert.equal(h.locateAll("{{host}}/ping").length, 1);
+  } finally {
+    h.close();
+  }
+});
+
+test("the URL field stretches well past its old ~15-character cap, even when the full URL still doesn't fit", async () => {
+  const h = await boot({ width: 160, height: 45 });
+  try {
+    h.clickText("echo");
+    h.clickText("echo json"); // url: {{host}}/api/echo/json -- truncated at "{{host}}/api/ " before this fix
+
+    // Still too long for this row's own free width to show in full (a
+    // genuinely narrow split, not this field's own fault -- see this
+    // test file's own 100x30 case below for the field getting none at
+    // all), but it now reaches "echo", 18 characters in, well past the
+    // ~15-character cutoff three evenly-split, fixed-width siblings used
+    // to leave it. Never a second, duplicate copy either way.
+    assert.ok(h.contains("{{host}}/api/echo"));
+    assert.equal(h.locateAll("{{host}}/api/echo/json").length, 0);
+  } finally {
+    h.close();
+  }
+});
+
+test("the URL never renders twice at 100x30, even once the row's fixed-width chrome leaves it no free width at all", async () => {
+  const h = await boot({ width: 100, height: 30 });
+  try {
+    h.clickText("ping");
+
+    // Under "No Environment" (the widest choice, and the default), the
+    // method dropdown/Send button/environment picker's own combined
+    // natural width already claims this whole row at this width,
+    // confirmed against a running harness, leaving the URL field no free
+    // width at all rather than a squeeze it could still show something
+    // in -- and still never a duplicate full copy of it elsewhere.
+    assert.equal(h.contains("{{host}}/ping"), false);
+    assert.equal(h.locateAll("{{host}}/ping").length, 0);
+
+    // A shorter environment name frees enough of that fixed width back
+    // for the field to show part of the URL again.
+    pickEnvironment(h, PING_TAB_ID, "Local");
+    assert.ok(h.contains("{{ho"));
+    assert.equal(h.locateAll("{{host}}/ping").length <= 1, true);
+  } finally {
+    h.close();
+  }
+});
+
+test("the environment picker opens a list on click, and choosing an entry both selects it and clears the unresolved-variable warning", async () => {
   const h = await bootWide();
   try {
     h.clickText("ping"); // url: {{host}}/ping
 
     // "No Environment" (the default): {{host}} is undefined everywhere.
-    const undefinedSpan = spans(h, urlPreviewId(PING_TAB_ID))[0]!;
-    assert.equal(undefinedSpan.text, "{{host}}");
-    assert.equal(undefinedSpan.underline, true);
-    assert.notEqual((undefinedSpan.fg as Record<string, number>).r, 86);
+    assert.ok(h.contains("`host` is not defined: choose an environment"));
     assert.equal(h.find({ id: envPickerButtonId(PING_TAB_ID) }).get("label"), "No Environment ▾");
     assert.equal(h.exists({ id: envPickerListId(PING_TAB_ID) }), false);
 
@@ -120,15 +158,13 @@ test("the environment picker opens a list on click, and choosing an entry both s
     assert.deepEqual(list.rowTexts, ["No Environment", "Local", "Prod"]);
     assert.equal(h.exists({ id: envPickerButtonId(PING_TAB_ID) }), false);
 
-    // Choosing "Local" (which defines `host`) both selects it and closes the list back to the button.
+    // Choosing "Local" (which defines `host`) both selects it, closes the
+    // list back to the button, and clears the warning.
     list.row({ text: "Local" }).click();
 
     assert.equal(h.find({ id: envPickerButtonId(PING_TAB_ID) }).get("label"), "Local ▾");
     assert.equal(h.exists({ id: envPickerListId(PING_TAB_ID) }), false);
-    const definedSpan = spans(h, urlPreviewId(PING_TAB_ID))[0]!;
-    assert.equal(definedSpan.text, "{{host}}");
-    assert.equal(definedSpan.underline, false);
-    assert.deepEqual(definedSpan.fg, { r: 86, g: 182, b: 139, a: 255 });
+    assert.equal(h.contains("not defined"), false);
   } finally {
     h.close();
   }
