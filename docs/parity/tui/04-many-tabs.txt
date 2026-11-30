@@ -1,0 +1,45 @@
+[Filter requests                      ]│POST echo xml parsed× POST echo xml raw× POST echo xml parsed(self closing tags)× POST echo multipart× GET ping×        
+▾ echo────────────────────────────────╮│                                                                                                                        
+│ ▸ multiline                         ││                                                                                                                        
+│   GET    echo bom json              ││[ Layout: Stacked ]                                                                                                     
+│   POST   echo numbers               ││ GET ▾     [{{host}}/ping ][ Send ]         No Environment │Send a request to see its response here.                    
+│   POST   echo json                  ││{{host}}/ping                                              │                                                            
+│   POST   echo plaintext             ││                                                           │                                                            
+│   POST   echo xml parsed            ││                                                           │                                                            
+│   POST   echo xml raw               ││                                                           │                                                            
+│   POST   echo xml parsed(self closing│                                                           │                                                            
+│   POST   echo multipart             ││                                                           │                                                            
+│   POST   echo form-url-encoded      ││                                                           │                                                            
+│   POST   echo multipart via scripting│                                                           │                                                            
+│   POST   test echo any              ││                                                           │                                                            
+│   POST   test echo-any json         ││                                                           │                                                            
+│   POST   echo headers               ││                                                           │                                                            
+│   POST   echo default request headers│                                                           │                                                            
+▸ local                               ││                                                           │                                                            
+▸ multipart                           ││                                                           │                                                            
+│ GET    ping                         ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││Params 0│Body│Headers 0│Auth│                              │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││ Enabled [x]                                               │                                                            
+│                                     ││ Key     [key                                             ]│                                                            
+│                                     ││ Value   [value                                           ]│                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+│                                     ││                                                           │                                                            
+╰─────────────────────────────────────╯│                                                           │                                                            
+bruno-testbenchEnv: No Environment                                                                                                                    quadrapost
+

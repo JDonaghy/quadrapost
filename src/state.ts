@@ -10,6 +10,8 @@
  */
 import { createEnvState } from "./env.ts";
 import type { EnvState } from "./env.ts";
+import { createLayoutState } from "./layout.ts";
+import type { LayoutState } from "./layout.ts";
 import type { Collection } from "./model.ts";
 import { createRequestPaneState } from "./request_pane.ts";
 import type { RequestPaneState } from "./request_pane.ts";
@@ -34,6 +36,7 @@ export interface AppState {
   env: EnvState;
   requestPane: RequestPaneState;
   response: ResponsePaneState;
+  layout: LayoutState;
   lastSendRequest: LastSendRequest | null;
 }
 
@@ -46,6 +49,7 @@ export function createAppState(collection: Collection): AppState {
     env: createEnvState(),
     requestPane: createRequestPaneState(),
     response: createResponsePaneState(),
+    layout: createLayoutState(),
     lastSendRequest: null,
   };
 }
