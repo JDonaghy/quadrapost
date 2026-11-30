@@ -23,7 +23,8 @@ import { Tab, Tabs, Text } from "@quadraui/node/app";
 import type { Node } from "@quadraui/node/app";
 import { renderBodyEditor } from "./body_editor.ts";
 export { setBodyMode } from "./body_editor.ts";
-import { renderKvTable } from "./kv_table.ts";
+import { createKvGridState, renderKvTable } from "./kv_table.ts";
+import type { KvGridState } from "./kv_table.ts";
 import type { BodyMode, KeyValuePair, RequestBody, RequestNode } from "./model.ts";
 import type { OpenTab } from "./tabs.ts";
 
@@ -35,8 +36,11 @@ const SUB_TAB_ORDER: readonly SubTabKind[] = ["params", "body", "headers", "auth
 export interface RequestPaneTabState {
   activeSubTab: SubTabKind;
   params: KeyValuePair[];
+  paramsGrid: KvGridState;
   headers: KeyValuePair[];
+  headersGrid: KvGridState;
   body: RequestBody;
+  bodyFieldsGrid: KvGridState;
 }
 
 /** Every open tab's own {@link RequestPaneTabState}, keyed by `OpenTab.id`. */
@@ -51,8 +55,11 @@ function freshTabState(request: RequestNode): RequestPaneTabState {
   return {
     activeSubTab: "params",
     params: request.params.map((row) => ({ ...row })),
+    paramsGrid: createKvGridState(),
     headers: request.headers.map((row) => ({ ...row })),
+    headersGrid: createKvGridState(),
     body: { ...request.body },
+    bodyFieldsGrid: createKvGridState(),
   };
 }
 
@@ -190,10 +197,13 @@ export const AUTH_PLACEHOLDER_TEXT = "No auth info available for this request.";
 
 export interface RequestPaneCallbacks {
   onParamsChange(params: KeyValuePair[]): void;
+  onParamsGridStateChange(next: KvGridState): void;
   onHeadersChange(headers: KeyValuePair[]): void;
+  onHeadersGridStateChange(next: KvGridState): void;
   onBodyModeChange(mode: BodyMode): void;
   onBodyContentChange(content: string): void;
   onBodyFieldsChange(fields: KeyValuePair[]): void;
+  onBodyFieldsGridStateChange(next: KvGridState): void;
   onSubTabChange(subTab: SubTabKind): void;
 }
 
@@ -202,14 +212,26 @@ export function renderRequestPane(tabId: string, pane: RequestPaneTabState, call
   const tabs = SUB_TAB_ORDER.map((kind) => {
     const content: Node =
       kind === "params"
-        ? renderKvTable(pane.params, { idPrefix: paramsIdPrefix(tabId), onChange: callbacks.onParamsChange })
+        ? renderKvTable(pane.params, {
+            idPrefix: paramsIdPrefix(tabId),
+            gridState: pane.paramsGrid,
+            onGridStateChange: callbacks.onParamsGridStateChange,
+            onChange: callbacks.onParamsChange,
+          })
         : kind === "headers"
-          ? renderKvTable(pane.headers, { idPrefix: headersIdPrefix(tabId), onChange: callbacks.onHeadersChange })
+          ? renderKvTable(pane.headers, {
+              idPrefix: headersIdPrefix(tabId),
+              gridState: pane.headersGrid,
+              onGridStateChange: callbacks.onHeadersGridStateChange,
+              onChange: callbacks.onHeadersChange,
+            })
           : kind === "body"
             ? renderBodyEditor(pane.body, bodyIdPrefix(tabId), {
+                fieldsGridState: pane.bodyFieldsGrid,
                 onModeChange: callbacks.onBodyModeChange,
                 onContentChange: callbacks.onBodyContentChange,
                 onFieldsChange: callbacks.onBodyFieldsChange,
+                onFieldsGridStateChange: callbacks.onBodyFieldsGridStateChange,
               })
             : Text(AUTH_PLACEHOLDER_TEXT);
     return Tab(content, { title: subTabTitle(kind, pane), id: subTabContentId(tabId, kind), closable: false });

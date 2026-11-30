@@ -265,8 +265,14 @@ export function createApp(options: CreateAppOptions): App {
         const pane = getRequestPaneTab(state.requestPane, tab);
         const requestPane = renderRequestPane(tab.id, pane, {
           onParamsChange: (params) => handleParamsChange(tab, pane, params),
+          onParamsGridStateChange: (next) => {
+            pane.paramsGrid = next;
+          },
           onHeadersChange: (headers) => {
             pane.headers = headers;
+          },
+          onHeadersGridStateChange: (next) => {
+            pane.headersGrid = next;
           },
           onBodyModeChange: (mode) => {
             pane.body = setBodyMode(pane.body, mode);
@@ -276,6 +282,9 @@ export function createApp(options: CreateAppOptions): App {
           },
           onBodyFieldsChange: (fields) => {
             pane.body = { ...pane.body, fields };
+          },
+          onBodyFieldsGridStateChange: (next) => {
+            pane.bodyFieldsGrid = next;
           },
           onSubTabChange: (subTab) => {
             pane.activeSubTab = subTab;

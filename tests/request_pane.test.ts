@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { boot } from "./harness.ts";
 import { bodyIdPrefix, headersIdPrefix, paramsIdPrefix, subTabsId } from "../src/request_pane.ts";
 import { modeSelectId, contentFieldId, bodyFieldsIdPrefix } from "../src/body_editor.ts";
-import { kvDeleteButtonId, kvEnabledFieldId, kvFormId, kvKeyFieldId, kvValueFieldId } from "../src/kv_table.ts";
+import { KV_COL_ENABLED, KV_COL_KEY, KV_COL_VALUE, kvDeleteButtonId, kvGridId } from "../src/kv_table.ts";
 import { urlFormId } from "../src/request_bar.ts";
 
 // "local/params and headers": params [q=bruno(enabled), limit=10(disabled)],
@@ -22,12 +22,20 @@ function openParamsAndHeaders(h: Awaited<ReturnType<typeof boot>>): void {
   h.clickText("params and headers");
 }
 
-function toggle(h: Awaited<ReturnType<typeof boot>>, id: string, value: boolean): void {
-  h.dispatch({ Form: [id, { ToggleChanged: { id, value } }] });
+/** The `CellEditStarted` -> `CellEditChanged` -> `CellEditCommitted` cycle a real inline edit of one grid cell drives. */
+function commitCell(h: Awaited<ReturnType<typeof boot>>, gridId: string, row: number, col: number, text: string): void {
+  h.dispatch({ CellGrid: [gridId, { CellEditStarted: { row, col, edit: { text: "" } } }] });
+  h.dispatch({ CellGrid: [gridId, { CellEditChanged: { row, col, edit: { text, cursor: text.length } } }] });
+  h.dispatch({ CellGrid: [gridId, { CellEditCommitted: { row, col, text } }] });
 }
 
-function setText(h: Awaited<ReturnType<typeof boot>>, id: string, value: string): void {
-  h.dispatch({ Form: [id, { TextInputChanged: { id, value } }] });
+/** The `CellEditStarted` a typed character/F2/Enter sends on the enabled column -- toggles without ever entering a real text edit. */
+function toggleEnabled(h: Awaited<ReturnType<typeof boot>>, gridId: string, row: number): void {
+  h.dispatch({ CellGrid: [gridId, { CellEditStarted: { row, col: KV_COL_ENABLED, edit: { text: "" } } }] });
+}
+
+function gridCells(h: Awaited<ReturnType<typeof boot>>, gridId: string): { text: string }[][] {
+  return h.find({ id: gridId }).get("cells") as { text: string }[][];
 }
 
 function tabTitles(h: Awaited<ReturnType<typeof boot>>, tabId: string): string[] {
@@ -41,7 +49,7 @@ function openSubTab(h: Awaited<ReturnType<typeof boot>>, tabId: string, kind: ke
   h.find({ id: subTabsId(tabId) }).tabs[SUB_TAB_INDEX[kind]]!.click();
 }
 
-// --- black-box: Params/Headers tables, URL<->Params sync, Body mode, count badges ---
+// --- black-box: Params/Headers grids, URL<->Params sync, Body mode, count badges ---
 
 test("the Params/Headers/Body/Auth sub-tabs show their own count badges", async () => {
   const h = await bootWide();
@@ -58,13 +66,13 @@ test("toggling a header off leaves its name/value untouched but marks it disable
   try {
     openParamsAndHeaders(h);
     openSubTab(h, PARAMS_HEADERS_TAB_ID, "headers");
-    const headersPrefix = headersIdPrefix(PARAMS_HEADERS_TAB_ID);
+    const headersGrid = kvGridId(headersIdPrefix(PARAMS_HEADERS_TAB_ID));
 
-    toggle(h, kvEnabledFieldId(headersPrefix, 0), false); // "Accept", currently enabled
-    const fields = h.find({ id: kvFormId(headersPrefix) }).descriptor.fields;
-    assert.deepEqual(fields[0].kind, { Toggle: { value: false } });
-    assert.equal(fields[1].kind.TextInput.value, "Accept");
-    assert.equal(fields[2].kind.TextInput.value, "application/json");
+    toggleEnabled(h, headersGrid, 0); // "Accept", currently enabled
+    const cells = gridCells(h, headersGrid);
+    assert.equal(cells[0]![KV_COL_ENABLED]!.text, "[ ]");
+    assert.equal(cells[0]![KV_COL_KEY]!.text, "Accept");
+    assert.equal(cells[0]![KV_COL_VALUE]!.text, "application/json");
   } finally {
     h.close();
   }
@@ -74,13 +82,13 @@ test("adding and deleting a param updates its own count badge", async () => {
   const h = await bootWide();
   try {
     openParamsAndHeaders(h);
-    const paramsPrefix = paramsIdPrefix(PARAMS_HEADERS_TAB_ID);
+    const paramsGrid = kvGridId(paramsIdPrefix(PARAMS_HEADERS_TAB_ID));
 
-    setText(h, kvKeyFieldId(paramsPrefix, 2), "sort"); // the trailing empty row
-    setText(h, kvValueFieldId(paramsPrefix, 2), "asc");
+    commitCell(h, paramsGrid, 2, KV_COL_KEY, "sort"); // the trailing empty row
+    commitCell(h, paramsGrid, 2, KV_COL_VALUE, "asc");
     assert.deepEqual(tabTitles(h, PARAMS_HEADERS_TAB_ID), ["Params 3", "Body", "Headers 2", "Auth"]);
 
-    h.find({ id: kvDeleteButtonId(paramsPrefix, 1) }).click(); // "limit"
+    h.find({ id: kvDeleteButtonId(paramsIdPrefix(PARAMS_HEADERS_TAB_ID), 1) }).click(); // "limit"
     assert.deepEqual(tabTitles(h, PARAMS_HEADERS_TAB_ID), ["Params 2", "Body", "Headers 2", "Auth"]);
   } finally {
     h.close();
@@ -95,24 +103,24 @@ test("editing Params rewrites the URL, and editing the URL updates Params", asyn
   const h = await bootWide();
   try {
     openParamsAndHeaders(h);
-    const paramsPrefix = paramsIdPrefix(PARAMS_HEADERS_TAB_ID);
+    const paramsGrid = kvGridId(paramsIdPrefix(PARAMS_HEADERS_TAB_ID));
 
     // Editing Params: "q"'s new value is rewritten into the URL, and "limit" (disabled) is dropped from it.
-    setText(h, kvValueFieldId(paramsPrefix, 0), "brunoX");
+    commitCell(h, paramsGrid, 0, KV_COL_VALUE, "brunoX");
     assert.equal(urlFieldValue(h, PARAMS_HEADERS_TAB_ID), "{{host}}/search?q=brunoX");
 
     // Editing the URL: appending "&extra=val" adds a param; "limit" (disabled, and no longer mentioned in the URL at all) survives untouched.
     h.find({ id: urlFormId(PARAMS_HEADERS_TAB_ID) }).focus();
     h.type("&extra=val");
     assert.deepEqual(tabTitles(h, PARAMS_HEADERS_TAB_ID), ["Params 3", "Body", "Headers 2", "Auth"]);
-    const fields = h.find({ id: kvFormId(paramsPrefix) }).descriptor.fields;
-    assert.deepEqual(fields[0].kind, { Toggle: { value: true } });
-    assert.equal(fields[1].kind.TextInput.value, "q");
-    assert.equal(fields[2].kind.TextInput.value, "brunoX");
-    assert.equal(fields[4].kind.TextInput.value, "extra");
-    assert.equal(fields[5].kind.TextInput.value, "val");
-    assert.equal(fields[7].kind.TextInput.value, "limit");
-    assert.deepEqual(fields[6].kind, { Toggle: { value: false } }); // "limit" stayed disabled
+    const cells = gridCells(h, paramsGrid);
+    assert.equal(cells[0]![KV_COL_ENABLED]!.text, "[x]");
+    assert.equal(cells[0]![KV_COL_KEY]!.text, "q");
+    assert.equal(cells[0]![KV_COL_VALUE]!.text, "brunoX");
+    assert.equal(cells[1]![KV_COL_KEY]!.text, "extra");
+    assert.equal(cells[1]![KV_COL_VALUE]!.text, "val");
+    assert.equal(cells[2]![KV_COL_KEY]!.text, "limit");
+    assert.equal(cells[2]![KV_COL_ENABLED]!.text, "[ ]"); // "limit" stayed disabled
   } finally {
     h.close();
   }
@@ -122,10 +130,10 @@ test("Ctrl+W drops a closed tab's own Params edits, so reopening the request sta
   const h = await bootWide();
   try {
     openParamsAndHeaders(h);
-    const paramsPrefix = paramsIdPrefix(PARAMS_HEADERS_TAB_ID);
+    const paramsGrid = kvGridId(paramsIdPrefix(PARAMS_HEADERS_TAB_ID));
 
     // Edit "q" -- the URL and Params table both reflect the edit.
-    setText(h, kvValueFieldId(paramsPrefix, 0), "brunoX");
+    commitCell(h, paramsGrid, 0, KV_COL_VALUE, "brunoX");
     assert.equal(urlFieldValue(h, PARAMS_HEADERS_TAB_ID), "{{host}}/search?q=brunoX");
 
     // Close the tab with Ctrl+W, not its own close button.
@@ -139,8 +147,8 @@ test("Ctrl+W drops a closed tab's own Params edits, so reopening the request sta
     // clicking it again would collapse it instead of opening the request.)
     h.clickText("params and headers");
     assert.equal(urlFieldValue(h, PARAMS_HEADERS_TAB_ID), "{{host}}/search?q=bruno&limit=10");
-    const fields = h.find({ id: kvFormId(paramsPrefix) }).descriptor.fields;
-    assert.equal(fields[2].kind.TextInput.value, "bruno");
+    const cells = gridCells(h, paramsGrid);
+    assert.equal(cells[0]![KV_COL_VALUE]!.text, "bruno");
   } finally {
     h.close();
   }
@@ -158,7 +166,7 @@ test("switching the Body mode swaps the editor, keeping a text mode's own conten
 
     const modeId = modeSelectId(prefix);
     h.dispatch({ Form: [modeId, { DropdownChanged: { id: modeId, selected_idx: 4 } } ] }); // "Form URL Encoded"
-    assert.ok(h.exists({ id: kvFormId(bodyFieldsIdPrefix(prefix)) }));
+    assert.ok(h.exists({ id: kvGridId(bodyFieldsIdPrefix(prefix)) }));
     assert.equal(h.exists({ id: contentFieldId(prefix) }), false);
 
     h.dispatch({ Form: [modeId, { DropdownChanged: { id: modeId, selected_idx: 1 } } ] }); // back to "JSON"
@@ -191,7 +199,34 @@ test("a tab's own Params/Headers/Body table is addressable even while another ta
     openParamsAndHeaders(h);
     h.clickText("ping");
 
-    assert.ok(h.exists({ id: kvFormId(paramsIdPrefix(PARAMS_HEADERS_TAB_ID)), includeHidden: true }));
+    assert.ok(h.exists({ id: kvGridId(paramsIdPrefix(PARAMS_HEADERS_TAB_ID)), includeHidden: true }));
+  } finally {
+    h.close();
+  }
+});
+
+// --- black-box: grid Tab/Shift+Tab navigation across cells ---
+
+test("Tab moves the cursor across a row's own cells, and Shift+Tab moves back", async () => {
+  const h = await bootWide();
+  try {
+    openParamsAndHeaders(h);
+    const paramsGrid = kvGridId(paramsIdPrefix(PARAMS_HEADERS_TAB_ID));
+
+    h.dispatch({
+      CellGrid: [paramsGrid, { Navigated: { cursor: [0, KV_COL_KEY], selection_anchor: null, row_scroll: 0, col_scroll: 0 } }],
+    });
+    assert.deepEqual(h.find({ id: paramsGrid }).get("cursor"), [0, KV_COL_KEY]);
+
+    h.dispatch({
+      CellGrid: [paramsGrid, { Navigated: { cursor: [0, KV_COL_VALUE], selection_anchor: null, row_scroll: 0, col_scroll: 0 } }],
+    });
+    assert.deepEqual(h.find({ id: paramsGrid }).get("cursor"), [0, KV_COL_VALUE]);
+
+    h.dispatch({
+      CellGrid: [paramsGrid, { Navigated: { cursor: [0, KV_COL_KEY], selection_anchor: null, row_scroll: 0, col_scroll: 0 } }],
+    });
+    assert.deepEqual(h.find({ id: paramsGrid }).get("cursor"), [0, KV_COL_KEY]);
   } finally {
     h.close();
   }
