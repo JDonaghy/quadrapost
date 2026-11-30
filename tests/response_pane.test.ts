@@ -7,11 +7,12 @@ import type { Harness } from "./harness.ts";
 import { sendButtonId } from "../src/request_bar.ts";
 import {
   cancelButtonId,
+  errorTextId,
   responseBodyId,
   responseHeadersTableId,
   responseSubTabsId,
 } from "../src/response_pane.ts";
-import type { Collection, RequestNode } from "../src/model.ts";
+import type { Collection, Environment, RequestNode } from "../src/model.ts";
 
 const TAB_ID = "tab:0"; // the fixture collection below has exactly one root item, at path [0]
 
@@ -47,6 +48,21 @@ function collectionFor(url: string, method = "GET"): Collection {
     body: { mode: "none" },
   };
   return { name: "fixture", items: [request], environments: [] };
+}
+
+/**
+ * {@link collectionFor}, plus a loaded (but, with "No Environment" the
+ * default active choice, *not* selected) `environments` entry -- lets a
+ * test prove a blocked Send genuinely never calls `sendRequest`, rather
+ * than merely failing to resolve a host that was never reachable anyway:
+ * if the unresolved-`{{var}}` guard in `src/app.ts`'s `handleSend` were
+ * ever bypassed, this environment's own `host` would resolve to a real,
+ * running server. A second, otherwise-unused environment keeps
+ * `createApp`'s own "exactly one environment auto-selects it" startup
+ * behaviour from picking `environment` for this test instead.
+ */
+function collectionWithUnselectedEnvironment(url: string, environment: Environment): Collection {
+  return { ...collectionFor(url), environments: [environment, { name: "Unused", variables: [] }] };
 }
 
 /** `boot()`'s own default 80-col width truncates "local request" before its text is even on screen (the sidebar panel is a fixed 25% share) -- wide enough here for `clickText` to find it in full. */
@@ -202,6 +218,41 @@ test("a ~2 MB body renders in full with a scrollbar, pretty-printed and highligh
     assert.ok(text.includes('"blob": "' + "x".repeat(100)));
     assert.equal(text.trimEnd().endsWith("}"), true);
     assert.ok(Buffer.byteLength(text) > 2 * 1024 * 1024, "the full body should have rendered, not a truncated preview");
+  } finally {
+    h.close();
+    await server.close();
+  }
+});
+
+test("Send with an unresolved {{var}} shows the warning in the response pane and makes no HTTP call", async () => {
+  let requestCount = 0;
+  const server = await startServer((_req, res) => {
+    requestCount += 1;
+    res.end("ok");
+  });
+  // `host` resolves to this very server under "Local" -- but "Local" is
+  // never selected (the default "No Environment" stays active), so a
+  // correct guard blocks Send before `host` would have resolved to
+  // something real and reachable.
+  const collection = collectionWithUnselectedEnvironment("{{host}}/ping", {
+    name: "Local",
+    variables: [{ name: "host", value: server.baseUrl, enabled: true }],
+  });
+  const h = await bootWide(collection);
+  try {
+    openRequest(h);
+    assert.equal(h.contains("Send a request"), true);
+
+    h.find({ id: sendButtonId(TAB_ID) }).click();
+
+    assert.ok(h.contains("`host` is not defined: choose an environment"));
+    assert.equal(h.find({ id: errorTextId(TAB_ID) }).text, "`host` is not defined: choose an environment");
+
+    // Nothing async was started, but give an accidental one a moment to
+    // land before trusting a zero count.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    h.refresh();
+    assert.equal(requestCount, 0);
   } finally {
     h.close();
     await server.close();

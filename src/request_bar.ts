@@ -35,10 +35,16 @@
  * alongside the span-highlighting gap above; the Send button is this
  * shortcut's only fully reliable trigger today.
  */
-import { Button, Column, DropdownField, Form, Row, Select, TextDisplay, TextInputField } from "@quadraui/node/app";
+import { Button, Column, DropdownField, Form, List, Row, TextDisplay, TextInputField } from "@quadraui/node/app";
 import type { Node } from "@quadraui/node/app";
 import type { Color, StyledSpan, StyledText } from "@quadraui/node/wire";
-import { activeEnvironmentIndex, environmentChoices, isVariableDefined } from "./env.ts";
+import {
+  activeEnvironmentIndex,
+  environmentChoices,
+  isVariableDefined,
+  unresolvedVariableNames,
+  unresolvedVariablesMessage,
+} from "./env.ts";
 import type { EnvState } from "./env.ts";
 import type { Environment } from "./model.ts";
 import type { OpenTab, ParsedKeyPress } from "./tabs.ts";
@@ -66,26 +72,42 @@ export function urlPreviewId(tabId: string): string {
   return `${tabId}:url-preview`;
 }
 
+/** The request bar's own unresolved-`{{var}}` warning line, shown only while at least one token in the URL isn't defined in the active environment. */
+export function envWarningId(tabId: string): string {
+  return `${tabId}:env-warning`;
+}
+
 export function sendButtonId(tabId: string): string {
   return `${tabId}:send`;
 }
 
 /**
- * The environment picker's own wire id, scoped by tab -- even though the
+ * The environment picker's own wire ids, scoped by tab -- even though the
  * environment it sets is global app state (`EnvState`), every open tab's
  * own request bar is built into the wire tree regardless of which one is
  * active (`Tabs`/`Tab` holds every tab's content, not just the shown
  * one's), so a single shared id across them collides as a duplicate leaf.
+ *
+ * {@link envPickerButtonId} names the picker's collapsed button (showing
+ * the active choice plus its own `▾`); {@link envPickerListId} names the
+ * real `List` of every choice it opens into on click, replacing the
+ * button in place -- see {@link renderRequestBar}'s own doc for why an
+ * in-place `List` stands in for a floating dropdown here.
  */
-export function envSelectId(tabId: string): string {
-  return `${tabId}:env-select`;
+export function envPickerButtonId(tabId: string): string {
+  return `${tabId}:env-picker-button`;
+}
+
+export function envPickerListId(tabId: string): string {
+  return `${tabId}:env-picker-list`;
 }
 
 /** The colour a defined `{{var}}` token's span paints -- a calm, affirmative green, distinct from any method badge colour `sidebar.ts` uses. */
 const DEFINED_VAR_COLOR: Color = { r: 86, g: 182, b: 139, a: 255 };
-/** The colour an undefined `{{var}}` token's span paints, also underlined -- unmissable the way Bruno's own red squiggly-ish treatment is. */
+/** The colour an undefined `{{var}}` token's span paints, also underlined -- unmissable the way Bruno's own red squiggly-ish treatment is. Also the warning line's own colour below the preview, for the same "can't miss it" reason the highlighting alone turned out not to be enough on its own. */
 const UNDEFINED_VAR_COLOR: Color = { r: 224, g: 108, b: 117, a: 255 };
 
+/** The same `{{name}}` token shape {@link import("./env.ts").variableNamesIn} matches, local to this module's own `matchAll` loop below (which also needs each match's `index`/`[0]`, not just the captured name). */
 const VARIABLE_TOKEN = /\{\{\s*([^{}]+?)\s*\}\}/g;
 
 /**
@@ -146,14 +168,61 @@ export interface RequestBarCallbacks {
   onUrlChange(tabId: string, url: string): void;
   onSend(tabId: string): void;
   onEnvironmentChange(selectedIdx: number): void;
+  onEnvironmentPickerOpenChange(open: boolean): void;
+}
+
+/**
+ * The environment picker's own collapsed button when closed, or the real
+ * `List` of every choice (`environmentChoices`) it opens into on click.
+ *
+ * A floating dropdown anchored right under the button -- matching its own
+ * `▾` the way a native combo box would -- isn't buildable from this layer:
+ * every overlay kind `showOverlay` offers that positions itself against a
+ * point (`"context_menu"`, `"completions"`, `"rich_text_popup"`) needs that
+ * point handed in by the caller, and `Button`'s own `onClick` (unlike
+ * `Tree`/`List`/`Table`'s `onContextMenu(idx, position)`) carries no
+ * position at all -- confirmed against a running harness: the engine
+ * resolves a button press straight to `ButtonActivated`, with no raw
+ * `MouseDown` position ever reaching app code first. Nor is a widget's own
+ * painted rect readable from a handler -- `RenderCtx` (`@quadraui/node`)
+ * exposes text measurement and theme/style tokens, not layout geometry,
+ * and nothing else here does either. So this list opens in place instead,
+ * right where the button was, rather than floating over whatever's below
+ * it -- a real `List`, not a hand-drawn stand-in, still "opens a list" the
+ * way a native dropdown's `▾` promises, just not as an overlay. Reported
+ * upstream.
+ */
+function renderEnvironmentPicker(tab: OpenTab, environments: readonly Environment[], envState: EnvState, callbacks: RequestBarCallbacks): Node {
+  const choices = environmentChoices(environments);
+  const activeIdx = activeEnvironmentIndex(environments, envState.activeName);
+  if (!envState.pickerOpen) {
+    return Button(`${choices[activeIdx]} ▾`, {
+      id: envPickerButtonId(tab.id),
+      onClick: () => callbacks.onEnvironmentPickerOpenChange(true),
+    });
+  }
+  return List(
+    choices.map((choice) => ({ text: plainChoice(choice) })),
+    {
+      id: envPickerListId(tab.id),
+      selected: activeIdx,
+      bordered: true,
+      hasFocus: true,
+      onSelect: (selectedIdx) => callbacks.onEnvironmentChange(selectedIdx),
+      onActivate: (selectedIdx) => callbacks.onEnvironmentChange(selectedIdx),
+    },
+  );
 }
 
 /**
  * Builds the active tab's request bar: method dropdown, URL field (with
- * its highlighted preview line) and Send button in one row, plus the
- * environment picker at the row's right end. `tabs.ts`'s `renderTabs` uses
- * this (via `src/app.ts`'s `renderContent` callback) as the active tab's
- * own content; a later issue adds the request/response panes below it.
+ * its highlighted preview line, and -- while any of its `{{var}}` tokens
+ * is undefined in the active environment -- a warning line right below
+ * it, since the highlighting alone turned out not to be noticeable enough
+ * on its own) and Send button in one row, plus the environment picker at
+ * the row's right end. `tabs.ts`'s `renderTabs` uses this (via
+ * `src/app.ts`'s `renderContent` callback) as the active tab's own
+ * content; a later issue adds the request/response panes below it.
  */
 export function renderRequestBar(
   tab: OpenTab,
@@ -190,17 +259,24 @@ export function renderRequestBar(
     onClick: () => callbacks.onSend(tab.id),
   });
 
-  const envSelect = Select(environmentChoices(environments), {
-    id: envSelectId(tab.id),
-    selectedIdx: activeEnvironmentIndex(environments, envState.activeName),
-    onChange: (selectedIdx) => callbacks.onEnvironmentChange(selectedIdx),
-  });
+  const envPicker = renderEnvironmentPicker(tab, environments, envState, callbacks);
 
-  const bar = Row([methodForm, urlForm, sendButton, envSelect], { size: "content" });
+  const bar = Row([methodForm, urlForm, sendButton, envPicker], { size: "content" });
   const preview = TextDisplay([{ spans: highlightedUrl(tab.url, environments, envState.activeName).spans }], {
     id: urlPreviewId(tab.id),
     size: "content",
   });
 
-  return Column([bar, preview]);
+  const children: Node[] = [bar, preview];
+  const warning = unresolvedVariablesMessage(unresolvedVariableNames(tab.url, environments, envState.activeName));
+  if (warning !== null) {
+    children.push(
+      TextDisplay([{ spans: [{ text: warning, fg: UNDEFINED_VAR_COLOR, bold: true }] }], {
+        id: envWarningId(tab.id),
+        size: "content",
+      }),
+    );
+  }
+
+  return Column(children);
 }

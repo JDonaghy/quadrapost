@@ -1,15 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { boot } from "./harness.ts";
+import type { Harness } from "./harness.ts";
 import {
   activeEnvironmentIndex,
+  autoSelectedEnvironmentIndex,
   createEnvState,
   environmentChoices,
   isVariableDefined,
   setActiveEnvironmentByIndex,
+  unresolvedVariableNames,
+  unresolvedVariablesMessage,
+  variableNamesIn,
 } from "../src/env.ts";
 import {
-  envSelectId,
+  envPickerButtonId,
+  envPickerListId,
+  envWarningId,
   highlightedUrl,
   isSendShortcut,
   methodFieldId,
@@ -18,6 +25,7 @@ import {
   urlPreviewId,
 } from "../src/request_bar.ts";
 import { TABS_STRIP_ID } from "../src/tabs.ts";
+import type { Collection } from "../src/model.ts";
 
 const PING_TAB_ID = "tab:3";
 
@@ -35,6 +43,26 @@ function previewText(h: Awaited<ReturnType<typeof boot>>, id: string): string {
 /** The current value of a single-field `Form` built by `TextInputField` -- a field has no widget of its own `find()` can locate (it isn't a layout-tree node), so this reads it off the `Form`'s own descriptor instead. */
 function textFieldValue(h: Awaited<ReturnType<typeof boot>>, formId: string): string {
   return h.find({ id: formId }).descriptor.fields[0].kind.TextInput.value;
+}
+
+/** The fixture collection's own default `boot()` width (80 columns) truncates the environment picker's button label (`"No Environment ▾"`, the widest choice) before `Widget.click()`'s own exact-label hit test can find it -- wide enough here for that full label, and every row of its opened `List`, to stay on screen. */
+function bootWide(options: Parameters<typeof boot>[0] = {}): ReturnType<typeof boot> {
+  return boot({ width: 180, height: 24, ...options });
+}
+
+/** Opens `tabId`'s environment picker (its collapsed button) and clicks the row for `choiceLabel` -- the real click-driven path a user takes, not a raw `Form`/`DropdownChanged` dispatch. */
+function pickEnvironment(h: Harness, tabId: string, choiceLabel: string): void {
+  h.find({ id: envPickerButtonId(tabId) }).click();
+  h.find({ id: envPickerListId(tabId) }).row({ text: choiceLabel }).click();
+}
+
+/** A one-request, one-environment fixture collection: `url` resolves once `environmentName`'s own single variable is picked. */
+function collectionWithOneEnvironment(url: string, environmentName: string, variableName: string, variableValue: string): Collection {
+  return {
+    name: "fixture",
+    items: [{ kind: "request", name: "local request", seq: 1, method: "GET", url, params: [], headers: [], body: { mode: "none" } }],
+    environments: [{ name: environmentName, variables: [{ name: variableName, value: variableValue, enabled: true }] }],
+  };
 }
 
 // --- black-box: method dropdown, URL edits, environment switch, Send ---
@@ -73,8 +101,8 @@ test("editing the URL field marks the tab dirty and updates the highlighted prev
   }
 });
 
-test("the environment switch changes a token's highlight between defined and undefined", async () => {
-  const h = await boot();
+test("the environment picker opens a list on click, and choosing an entry both selects it and changes a token's highlight", async () => {
+  const h = await bootWide();
   try {
     h.clickText("ping"); // url: {{host}}/ping
 
@@ -83,15 +111,66 @@ test("the environment switch changes a token's highlight between defined and und
     assert.equal(undefinedSpan.text, "{{host}}");
     assert.equal(undefinedSpan.underline, true);
     assert.notEqual((undefinedSpan.fg as Record<string, number>).r, 86);
+    assert.equal(h.find({ id: envPickerButtonId(PING_TAB_ID) }).get("label"), "No Environment ▾");
+    assert.equal(h.exists({ id: envPickerListId(PING_TAB_ID) }), false);
 
-    // Switch to "Local" (index 1), which defines `host`.
-    const envId = envSelectId(PING_TAB_ID);
-    h.dispatch({ Form: [envId, { DropdownChanged: { id: envId, selected_idx: 1 } }] });
+    // Opening the picker replaces the button with a real list of every choice.
+    h.find({ id: envPickerButtonId(PING_TAB_ID) }).click();
+    const list = h.find({ id: envPickerListId(PING_TAB_ID) });
+    assert.deepEqual(list.rowTexts, ["No Environment", "Local", "Prod"]);
+    assert.equal(h.exists({ id: envPickerButtonId(PING_TAB_ID) }), false);
 
+    // Choosing "Local" (which defines `host`) both selects it and closes the list back to the button.
+    list.row({ text: "Local" }).click();
+
+    assert.equal(h.find({ id: envPickerButtonId(PING_TAB_ID) }).get("label"), "Local ▾");
+    assert.equal(h.exists({ id: envPickerListId(PING_TAB_ID) }), false);
     const definedSpan = spans(h, urlPreviewId(PING_TAB_ID))[0]!;
     assert.equal(definedSpan.text, "{{host}}");
     assert.equal(definedSpan.underline, false);
     assert.deepEqual(definedSpan.fg, { r: 86, g: 182, b: 139, a: 255 });
+  } finally {
+    h.close();
+  }
+});
+
+test("Enter on a picker row selects it too, not only a click", async () => {
+  const h = await bootWide();
+  try {
+    h.clickText("ping");
+    h.find({ id: envPickerButtonId(PING_TAB_ID) }).click();
+    h.find({ id: envPickerListId(PING_TAB_ID) }).row({ text: "Local" }).activate();
+
+    assert.equal(h.find({ id: envPickerButtonId(PING_TAB_ID) }).get("label"), "Local ▾");
+  } finally {
+    h.close();
+  }
+});
+
+test("the request bar warns when a {{var}} token is unresolved, and the warning clears once the chosen environment defines it", async () => {
+  const h = await bootWide();
+  try {
+    h.clickText("ping"); // url: {{host}}/ping, No Environment active by default
+
+    assert.ok(h.contains("`host` is not defined: choose an environment"));
+
+    pickEnvironment(h, PING_TAB_ID, "Local"); // defines `host`
+
+    assert.equal(h.exists({ id: envWarningId(PING_TAB_ID) }), false);
+    assert.equal(h.contains("not defined"), false);
+  } finally {
+    h.close();
+  }
+});
+
+test("a collection with exactly one environment starts with it already selected", async () => {
+  const collection = collectionWithOneEnvironment("{{host}}/ping", "Only", "host", "http://localhost");
+  const h = await bootWide({ collection });
+  try {
+    h.clickText("local request");
+
+    assert.equal(h.find({ id: envPickerButtonId("tab:0") }).get("label"), "Only ▾");
+    assert.equal(h.contains("not defined"), false);
   } finally {
     h.close();
   }
@@ -181,4 +260,28 @@ test("isVariableDefined is true only for an enabled variable in the active envir
   assert.equal(isVariableDefined(environments, "Local", "off"), false);
   assert.equal(isVariableDefined(environments, "Local", "missing"), false);
   assert.equal(isVariableDefined(environments, null, "host"), false);
+});
+
+test("autoSelectedEnvironmentIndex picks the sole environment, or No Environment for zero/many", () => {
+  assert.equal(autoSelectedEnvironmentIndex([]), 0);
+  assert.equal(autoSelectedEnvironmentIndex([{ name: "Only", variables: [] }]), 1);
+  assert.equal(autoSelectedEnvironmentIndex([{ name: "Local", variables: [] }, { name: "Prod", variables: [] }]), 0);
+});
+
+test("variableNamesIn lists every distinct {{name}} token, in first-appearance order", () => {
+  assert.deepEqual(variableNamesIn("{{host}}/{{path}}?id={{host}}"), ["host", "path"]);
+  assert.deepEqual(variableNamesIn("https://example.test/plain"), []);
+});
+
+test("unresolvedVariableNames keeps only the tokens the active environment doesn't define", () => {
+  const environments = [{ name: "Local", variables: [{ name: "host", value: "x", enabled: true }] }];
+  assert.deepEqual(unresolvedVariableNames("{{host}}/{{missing}}", environments, "Local"), ["missing"]);
+  assert.deepEqual(unresolvedVariableNames("{{host}}", environments, null), ["host"]);
+  assert.deepEqual(unresolvedVariableNames("https://example.test/plain", environments, null), []);
+});
+
+test("unresolvedVariablesMessage names one token directly, and joins more than one", () => {
+  assert.equal(unresolvedVariablesMessage([]), null);
+  assert.equal(unresolvedVariablesMessage(["host"]), "`host` is not defined: choose an environment");
+  assert.equal(unresolvedVariablesMessage(["host", "token"]), "`host`, `token` are not defined: choose an environment");
 });
