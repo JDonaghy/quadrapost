@@ -236,6 +236,44 @@ test("pressing Enter on a focused request row opens it", async () => {
   }
 });
 
+test("keyboard only: Tab reaches the tree through the runtime's own focus cycle (no direct .focus()), Down and Enter open the filtered match", async () => {
+  const h = await boot();
+  try {
+    // Reach the filter field by Tab alone, probing with a throwaway
+    // character rather than assuming a fixed press count: entering a
+    // `Form`'s only field via the global Tab cycle lands on the form as a
+    // whole with no child picked yet, and nothing resolves that until a
+    // second Tab -- a real but separate gap (reported upstream against
+    // quadraui, see issue #23) from the one this test exists to guard,
+    // which is that Tab *eventually* reaches the tree and Enter opens a
+    // request, both driven by nothing but real key presses.
+    let typable = false;
+    for (let i = 0; i < 4 && !typable; i++) {
+      h.press("Tab");
+      h.press("z");
+      const fields = h.find({ id: SIDEBAR_FILTER_FORM_ID }).get("fields") as Array<{ kind: { TextInput?: { value: string } } }>;
+      typable = fields[0]?.kind.TextInput?.value === "z";
+    }
+    assert.ok(typable, "Tab never made the sidebar filter field accept keyboard input");
+    h.press("Backspace");
+    h.type("ping");
+    assert.deepEqual(h.find({ id: SIDEBAR_TREE_ID }).rowTexts, ["GET     ping"]);
+
+    let reachedTree = false;
+    for (let i = 0; i < 4 && !reachedTree; i++) {
+      h.press("Tab");
+      reachedTree = h.app._focusedId === SIDEBAR_TREE_ID;
+    }
+    assert.ok(reachedTree, "Tab never left the filter for the tree");
+
+    h.press("Down");
+    h.press("Enter");
+    assert.deepEqual(h.find({ id: TABS_STRIP_ID }).tabs.map((tab) => tab.title), ["GET ping"]);
+  } finally {
+    h.close();
+  }
+});
+
 test("a right-click on a folder row opens no context menu", async () => {
   const h = await boot();
   try {
