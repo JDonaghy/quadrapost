@@ -84,16 +84,20 @@ function statusLabel(status: LastRequestStatus): string {
 }
 
 /**
- * `StatusBarSegment` (`wire.d.ts`) has no separator/spacing field, and
- * `StatusBar` lays adjacent segments edge to edge with no gap -- visible in
- * `docs/parity/tui/*.txt` as `"bruno-testbenchEnv: No Environment"` and
- * `"… 200 OK, 65 msquadrapost"`. Padding each segment's own text here was
- * tried and reverted: at this bar's typical width (`tests/request_bar.test.ts`
- * exercises it at a plain 80-column terminal), the extra 1-2 chars per gap
- * tips a bar that already fits exactly at the edge into overflowing, and
- * `StatusBar` responds by dropping a whole segment rather than truncating
- * it -- worse than the squeeze it's meant to fix. Tracked as a quadraui gap
- * in `docs/parity/GAPS.md` instead.
+ * `StatusBarSegment` (`wire.d.ts`) has no separator/spacing field of its
+ * own, and `StatusBar` lays adjacent segments edge to edge with no gap --
+ * `docs/parity/GAPS.md` tracks this as a quadraui gap, still visible on
+ * the collection name/`Env:` pair at this bar's own left side. Padding
+ * every segment's own text this way, tried once, cost enough columns at
+ * `tests/request_bar.test.ts`'s own plain 80-column test width to overflow
+ * a bar that otherwise fits exactly, which `StatusBar` answers by dropping
+ * a whole segment rather than truncating one. A single leading space on
+ * just the app name -- this bar's own last segment, always -- costs far
+ * less: confirmed against a running harness at that same 80-column width,
+ * `StatusBar` absorbs it entirely out of the blank fill it already stretches
+ * between the left and right groups, so nothing is dropped or truncated.
+ * {@link renderStatusBar} pads that one segment's own text; the rest of
+ * this gap (every other adjacent pair) stays tracked upstream.
  */
 function segment(text: string): StatusBarSegment {
   return { text, fg: STATUS_TEXT_COLOR, bg: STATUS_BG_COLOR };
@@ -106,6 +110,6 @@ export function renderStatusBar(info: StatusBarInfo): Node {
   if (info.lastRequest !== null) {
     right.push(segment(statusLabel(info.lastRequest)));
   }
-  right.push(segment("quadrapost"));
+  right.push(segment(" quadrapost"));
   return StatusBar(left, right, { id: STATUS_BAR_ID, size: STATUS_BAR_HEIGHT });
 }

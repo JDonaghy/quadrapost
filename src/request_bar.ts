@@ -12,17 +12,21 @@
  *
  * A `{{name}}` token in the URL is meant to be visibly highlighted --
  * defined in the active environment vs. not -- right inside the editable
- * field. `TextInputField`'s own `value` (like every other editable field
- * kind's) is a plain `string`, never a `StyledText`: `_FieldKindTextInput`
- * on the wire carries no span data at all, unlike `_FieldKindReadOnly`
- * (`value: StyledText`) or `_FieldKindDropdown` (`options: StyledText[]`),
- * and quadraui-node's app layer exposes no field kind, and no standalone
- * leaf either, for an *editable* single line with per-character styling.
- * So the edit field itself stays plain (this issue's honest fallback), and
- * {@link highlightedUrl}'s colouring instead paints a read-only preview
- * line right below it, built from `TextDisplay` -- a real quadraui widget
- * that genuinely supports `StyledText` spans, not a hand-drawn stand-in.
- * Reported upstream; see this issue's closing notes.
+ * field, the way Bruno colours it inline in its own single URL field.
+ * `TextInputField`'s own `value` (like every other editable field kind's)
+ * is a plain `string`, never a `StyledText`: `_FieldKindTextInput` on the
+ * wire carries no span data at all, unlike `_FieldKindReadOnly` (`value:
+ * StyledText`) or `_FieldKindDropdown` (`options: StyledText[]`), and
+ * quadraui-node's app layer exposes no field kind, and no standalone leaf
+ * either, for an *editable* single line with per-character styling. {@link
+ * highlightedUrl} still builds that `StyledText` as pure logic (and stays
+ * covered by its own unit tests below), ready to hand straight to
+ * `TextInputField`'s `value` once that gap closes upstream -- but nothing
+ * here renders it today: an extra read-only line under the field, built
+ * from it, only duplicated the URL on screen (Bruno shows the field once),
+ * so the edit field stays plain and {@link renderRequestBar}'s own warning
+ * line (naming any unresolved `{{var}}` by name) is this bar's only
+ * unresolved-variable feedback until an editable field can carry spans.
  *
  * Send fires on its own button, or on `Ctrl+Enter` while focus is
  * somewhere that doesn't bind a bare `Enter` to its own action --
@@ -31,9 +35,8 @@
  * submit and `Tree`'s `Enter`-to-activate both claim a bare `Enter`
  * outright and never look at its modifiers, so `Ctrl+Enter` while the URL
  * field itself holds focus never reaches this escape hatch at all -- it
- * commits the field like a plain `Enter` would. Reported upstream
- * alongside the span-highlighting gap above; the Send button is this
- * shortcut's only fully reliable trigger today.
+ * commits the field like a plain `Enter` would. Reported upstream; the
+ * Send button is this shortcut's only fully reliable trigger today.
  */
 import { Button, Column, DropdownField, Form, List, Row, TextDisplay, TextInputField } from "@quadraui/node/app";
 import type { Node } from "@quadraui/node/app";
@@ -66,10 +69,6 @@ export function urlFormId(tabId: string): string {
 
 export function urlFieldId(tabId: string): string {
   return `${tabId}:url-field`;
-}
-
-export function urlPreviewId(tabId: string): string {
-  return `${tabId}:url-preview`;
 }
 
 /** The request bar's own unresolved-`{{var}}` warning line, shown only while at least one token in the URL isn't defined in the active environment. */
@@ -199,6 +198,7 @@ function renderEnvironmentPicker(tab: OpenTab, environments: readonly Environmen
     return Button(`${choices[activeIdx]} ▾`, {
       id: envPickerButtonId(tab.id),
       onClick: () => callbacks.onEnvironmentPickerOpenChange(true),
+      size: "content",
     });
   }
   return List(
@@ -210,19 +210,22 @@ function renderEnvironmentPicker(tab: OpenTab, environments: readonly Environmen
       hasFocus: true,
       onSelect: (selectedIdx) => callbacks.onEnvironmentChange(selectedIdx),
       onActivate: (selectedIdx) => callbacks.onEnvironmentChange(selectedIdx),
+      size: "content",
     },
   );
 }
 
 /**
- * Builds the active tab's request bar: method dropdown, URL field (with
- * its highlighted preview line, and -- while any of its `{{var}}` tokens
- * is undefined in the active environment -- a warning line right below
- * it, since the highlighting alone turned out not to be noticeable enough
- * on its own) and Send button in one row, plus the environment picker at
- * the row's right end. `tabs.ts`'s `renderTabs` uses this (via
+ * Builds the active tab's request bar: method dropdown, URL field and Send
+ * button in one row, plus the environment picker at the row's right end --
+ * `urlForm`'s own `1fr` size claims every column `methodForm`/`sendButton`/
+ * `envPicker` (each sized to their own natural `"content"` width) leave
+ * free in that row, the same way Bruno's own URL field stretches between
+ * its method dropdown and Send button. While any `{{var}}` token in the
+ * URL is undefined in the active environment, a warning line names it
+ * right below the row. `tabs.ts`'s `renderTabs` uses this (via
  * `src/app.ts`'s `renderContent` callback) as the active tab's own
- * content; a later issue adds the request/response panes below it.
+ * content, stacked above `request_pane.ts`'s own sub-tabs.
  */
 export function renderRequestBar(
   tab: OpenTab,
@@ -257,17 +260,14 @@ export function renderRequestBar(
   const sendButton = Button("Send", {
     id: sendButtonId(tab.id),
     onClick: () => callbacks.onSend(tab.id),
+    size: "content",
   });
 
   const envPicker = renderEnvironmentPicker(tab, environments, envState, callbacks);
 
   const bar = Row([methodForm, urlForm, sendButton, envPicker], { size: "content" });
-  const preview = TextDisplay([{ spans: highlightedUrl(tab.url, environments, envState.activeName).spans }], {
-    id: urlPreviewId(tab.id),
-    size: "content",
-  });
 
-  const children: Node[] = [bar, preview];
+  const children: Node[] = [bar];
   const warning = unresolvedVariablesMessage(unresolvedVariableNames(tab.url, environments, envState.activeName));
   if (warning !== null) {
     children.push(
@@ -278,5 +278,10 @@ export function renderRequestBar(
     );
   }
 
-  return Column(children);
+  // `renderRequestPane`'s sub-tabs sit right under this bar, in the same
+  // `Column` `src/app.ts`'s own `renderContent` stacks this with -- this
+  // own natural height (one row, plus the warning line when shown) keeps
+  // that Column's other, unsized sibling free to take every row below it,
+  // instead of the two splitting the pane's height equally between them.
+  return Column(children, { size: "content" });
 }

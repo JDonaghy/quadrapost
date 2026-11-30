@@ -132,7 +132,60 @@ test("the orientation toggle switches the request | response split between side-
   }
 });
 
+// --- black-box: the request pane sits directly under the request bar ---
+
+/** The screen row (`y`) `text` first painted on, or throws -- `Harness.locateAll`'s own return shape (`[x, y]` pairs, in reading order) makes `[0][1]` this row. */
+function firstRow(h: Harness, text: string): number {
+  const matches = h.locateAll(text);
+  if (matches.length === 0) {
+    throw new Error(`"${text}" never painted; screen:\n${h.screen()}`);
+  }
+  return matches[0]![1];
+}
+
+for (const [width, height] of [
+  [160, 45],
+  [100, 30],
+] as const) {
+  test(`the sub-tab strip sits directly under the request bar, not rows below it, at ${width}x${height}`, async () => {
+    const h = await boot({ width, height });
+    try {
+      h.clickText("ping");
+      const barRow = firstRow(h, "GET ▾");
+      const subTabRow = firstRow(h, "Params");
+      // One row for the bar itself, plus at most one more for the
+      // unresolved-`{{var}}` warning line below it (shown here: `ping`'s
+      // own `{{host}}` is undefined under "No Environment") -- nothing
+      // like the ~18 blank rows this strip used to sit under.
+      assert.ok(
+        subTabRow - barRow <= 2,
+        `expected the sub-tab strip within 2 rows of the request bar, got a gap of ${subTabRow - barRow} rows`,
+      );
+    } finally {
+      h.close();
+    }
+  });
+}
+
 // --- black-box: the status bar ---
+
+for (const [width, height] of [
+  [160, 45],
+  [100, 30],
+] as const) {
+  test(`the status bar leaves a gap before the app name, not "...quadrapost", at ${width}x${height}`, async () => {
+    const h = await boot({ width, height });
+    try {
+      h.clickText("ping");
+      h.find({ id: sendButtonId(PING_TAB_ID) }).click();
+
+      assert.ok(h.contains(" quadrapost"), `expected a gap before "quadrapost"; screen:\n${h.screen()}`);
+      assert.equal(h.contains("Errorquadrapost"), false);
+    } finally {
+      h.close();
+    }
+  });
+}
 
 test("the status bar shows the collection name and the active environment", async () => {
   const h = await boot();
