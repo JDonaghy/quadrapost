@@ -3,7 +3,7 @@ import type { Renderable } from "@quadraui/node/app";
 import type { Point } from "@quadraui/node/wire";
 import { autoSelectedEnvironmentIndex, setActiveEnvironmentByIndex, unresolvedVariableNames, unresolvedVariablesMessage } from "./env.ts";
 import { sendRequest } from "./http.ts";
-import { SHELL_SPLIT_ID, renderMainSplit, toggleResponseOrientation } from "./layout.ts";
+import { SHELL_SPLIT_ID, renderMainSplit, renderOrientationToggle, toggleResponseOrientation } from "./layout.ts";
 import type { Collection, KeyValuePair } from "./model.ts";
 import { isSendShortcut, renderRequestBar } from "./request_bar.ts";
 import { getRequestPaneTab, mergeParamsFromUrl, removeRequestPaneTab, renderRequestPane, setBodyMode, urlWithParams } from "./request_pane.ts";
@@ -267,9 +267,23 @@ export function createApp(options: CreateAppOptions): App {
             responseState.activeSubTab = subTab;
           },
         });
-        return renderMainSplit(tab.id, Column([requestBar, requestPane]), responsePane, state.layout.responseOrientation, {
+        // The request bar sits above the request|response `Split`, not
+        // inside its request-side half -- spanning this tab's whole content
+        // width (the same way Bruno's own `QueryUrl` sits above its request/
+        // response panes) rather than squeezed into roughly half of it, so
+        // the URL field keeps real room even once the method dropdown, Send
+        // button and environment picker each claim their own fixed width.
+        // The orientation toggle sits above the bar, not between it and the
+        // request pane's sub-tabs, so those sub-tabs still land directly
+        // under the bar.
+        const orientationToggle = renderOrientationToggle(tab.id, state.layout.responseOrientation, {
           onToggleOrientation: () => toggleResponseOrientation(state.layout),
         });
+        return Column([
+          orientationToggle,
+          requestBar,
+          renderMainSplit(tab.id, requestPane, responsePane, state.layout.responseOrientation),
+        ]);
       },
     });
     const body = Split(sidebar, main, { id: SHELL_SPLIT_ID, ratio: 0.25 });

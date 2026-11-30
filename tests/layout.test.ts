@@ -153,13 +153,14 @@ for (const [width, height] of [
       h.clickText("ping");
       const barRow = firstRow(h, "GET ▾");
       const subTabRow = firstRow(h, "Params");
-      // One row for the bar itself, plus at most one more for the
+      // Exactly one row for the bar itself, plus one more for the
       // unresolved-`{{var}}` warning line below it (shown here: `ping`'s
       // own `{{host}}` is undefined under "No Environment") -- nothing
       // like the ~18 blank rows this strip used to sit under.
-      assert.ok(
-        subTabRow - barRow <= 2,
-        `expected the sub-tab strip within 2 rows of the request bar, got a gap of ${subTabRow - barRow} rows`,
+      assert.equal(
+        subTabRow - barRow,
+        2,
+        `expected the sub-tab strip exactly 2 rows below the request bar (bar, then the warning line), got a gap of ${subTabRow - barRow} rows`,
       );
     } finally {
       h.close();

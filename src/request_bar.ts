@@ -103,7 +103,7 @@ export function envPickerListId(tabId: string): string {
 
 /** The colour a defined `{{var}}` token's span paints -- a calm, affirmative green, distinct from any method badge colour `sidebar.ts` uses. */
 const DEFINED_VAR_COLOR: Color = { r: 86, g: 182, b: 139, a: 255 };
-/** The colour an undefined `{{var}}` token's span paints, also underlined -- unmissable the way Bruno's own red squiggly-ish treatment is. Also the warning line's own colour below the preview, for the same "can't miss it" reason the highlighting alone turned out not to be enough on its own. */
+/** The colour an undefined `{{var}}` token's span paints, also underlined -- unmissable the way Bruno's own red squiggly-ish treatment is. Also the warning line's own colour below the bar, for the same "can't miss it" reason highlighting alone (unavailable in the editable field itself -- see this module's own doc) isn't enough on its own. */
 const UNDEFINED_VAR_COLOR: Color = { r: 224, g: 108, b: 117, a: 255 };
 
 /** The same `{{name}}` token shape {@link import("./env.ts").variableNamesIn} matches, local to this module's own `matchAll` loop below (which also needs each match's `index`/`[0]`, not just the captured name). */
@@ -122,10 +122,10 @@ const METHOD_FORM_WIDTH = 88;
  * `url` as a `StyledText`: plain text outside `{{name}}` tokens, each token
  * itself coloured by whether `name` is defined in the active environment
  * (`environments`/`activeEnvironmentName`, the same pair {@link
- * import("./env.ts").isVariableDefined} takes). Used for the read-only
- * highlighted preview line below the plain, editable URL field -- see this
- * module's own doc for why the highlighting can't live in that field
- * itself.
+ * import("./env.ts").isVariableDefined} takes). Built as pure logic, ready
+ * to hand straight to `TextInputField`'s own `value` once that field kind
+ * can carry a `StyledText` -- see this module's own doc for why nothing
+ * renders it today.
  */
 export function highlightedUrl(url: string, environments: readonly Environment[], activeEnvironmentName: string | null): StyledText {
   const spans: StyledSpan[] = [];
@@ -225,7 +225,13 @@ function renderEnvironmentPicker(tab: OpenTab, environments: readonly Environmen
  * URL is undefined in the active environment, a warning line names it
  * right below the row. `tabs.ts`'s `renderTabs` uses this (via
  * `src/app.ts`'s `renderContent` callback) as the active tab's own
- * content, stacked above `request_pane.ts`'s own sub-tabs.
+ * content, sized to `"content"` and stacked directly above the
+ * request|response `Split` (`src/layout.ts`'s own `renderMainSplit`) so it
+ * spans that split's whole width rather than just its request-side half --
+ * the same way Bruno's own `QueryUrl` sits above its request/response
+ * panes, and the only way this row's own fixed-width method/Send/
+ * environment chrome reliably leaves the URL field real room even at a
+ * narrow terminal size.
  */
 export function renderRequestBar(
   tab: OpenTab,
@@ -278,10 +284,12 @@ export function renderRequestBar(
     );
   }
 
-  // `renderRequestPane`'s sub-tabs sit right under this bar, in the same
-  // `Column` `src/app.ts`'s own `renderContent` stacks this with -- this
-  // own natural height (one row, plus the warning line when shown) keeps
-  // that Column's other, unsized sibling free to take every row below it,
-  // instead of the two splitting the pane's height equally between them.
+  // `src/app.ts`'s own `renderContent` stacks this bar directly above the
+  // request|response `Split` (`src/layout.ts`'s own `renderMainSplit`), so
+  // `renderRequestPane`'s sub-tabs -- the `Split`'s own request-side
+  // content -- sit right under it. This bar's own natural height (one row,
+  // plus the warning line when shown) keeps that `Split` free to take
+  // every row below it, instead of the two splitting the pane's height
+  // equally between them.
   return Column(children, { size: "content" });
 }
