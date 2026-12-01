@@ -18,12 +18,12 @@ import {
   SIDEBAR_FILTER_FORM_ID,
   SIDEBAR_TREE_ID,
   activateItemAtPath,
+  applyFolderToggle,
   buildContextMenuItems,
   findItemAtPath,
   readContextMenuItemId,
   readTreeRowActivated,
   renderSidebar,
-  toggleExpandedPath,
 } from "./sidebar.ts";
 import {
   activateRelative,
@@ -257,7 +257,7 @@ export function createApp(options: CreateAppOptions): App {
         state.sidebar.filterText = text;
       },
       onToggleExpand: (path) => {
-        toggleExpandedPath(state.sidebar.expandedPaths, path);
+        applyFolderToggle(state.sidebar, path);
       },
       onOpenRequest: (request, path) => {
         openTab(state.tabs, path, request);
@@ -413,7 +413,7 @@ export function createApp(options: CreateAppOptions): App {
     if (activatedPath !== null) {
       activateItemAtPath(state.collection.items, activatedPath, {
         onToggleExpand: (path) => {
-          toggleExpandedPath(state.sidebar.expandedPaths, path);
+          applyFolderToggle(state.sidebar, path);
         },
         onOpenRequest: (request, path) => {
           openTab(state.tabs, path, request);

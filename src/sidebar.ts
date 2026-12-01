@@ -34,11 +34,13 @@ export interface SidebarState {
   expandedPaths: Set<string>;
   /** The tree path a right-click's context menu was opened for, until its menu resolves or is dismissed. */
   pendingContextPath: number[] | null;
+  /** The path key and timestamp of the last folder toggle {@link applyFolderToggle} actually applied, or `null` before the first one -- see that function's doc. */
+  lastToggle: { key: string; atMs: number } | null;
 }
 
-/** A fresh, empty `SidebarState`: no filter, nothing expanded, no pending menu. */
+/** A fresh, empty `SidebarState`: no filter, nothing expanded, no pending menu, no recorded toggle. */
 export function createSidebarState(): SidebarState {
-  return { filterText: "", expandedPaths: new Set(), pendingContextPath: null };
+  return { filterText: "", expandedPaths: new Set(), pendingContextPath: null, lastToggle: null };
 }
 
 export interface SidebarCallbacks {
@@ -67,6 +69,45 @@ export function toggleExpandedPath(expandedPaths: Set<string>, path: readonly nu
   } else {
     expandedPaths.add(key);
   }
+}
+
+/**
+ * How close two folder toggles of the exact same path must land, in
+ * wall-clock ms, to count as one physical click's own duplicate delivery
+ * rather than two separate clicks. Quadraui-node's native backend can
+ * report a chevron press and the row's own click as two distinct wire
+ * events for one physical click (a `RowToggleExpand` and a `RowClicked`
+ * both landing on the same folder row), and both route through this
+ * module's shared folder-activation path -- {@link toggleExpandedPath} is
+ * a pure toggle, so applying it twice for what the user experienced as a
+ * single click cancels itself out (expands, then immediately collapses
+ * again). Comfortably longer than two wire events native itself generates
+ * for one click (consecutive engine steps, not a fresh round of real
+ * hardware input); comfortably shorter than any two clicks a person --
+ * or a test -- performs on purpose.
+ */
+const DUPLICATE_TOGGLE_WINDOW_MS = 150;
+
+/**
+ * The one place a folder's expanded/collapsed state actually flips in
+ * response to user input: every call site in `src/app.ts` that means
+ * "the user (or the keyboard) asked to open/close this folder" goes
+ * through this instead of calling {@link toggleExpandedPath} directly, so
+ * a duplicate call for the same path within {@link DUPLICATE_TOGGLE_WINDOW_MS}
+ * of the previous one -- native's own double-delivery of one physical
+ * click, see that constant's doc -- is a no-op rather than a second,
+ * state-cancelling toggle. `nowMs` defaults to the real clock; a test
+ * overrides it to assert the suppression window deterministically without
+ * a real sleep.
+ */
+export function applyFolderToggle(state: SidebarState, path: readonly number[], nowMs: number = Date.now()): void {
+  const key = pathKey(path);
+  const { lastToggle } = state;
+  if (lastToggle !== null && lastToggle.key === key && nowMs - lastToggle.atMs < DUPLICATE_TOGGLE_WINDOW_MS) {
+    return;
+  }
+  state.lastToggle = { key, atMs: nowMs };
+  toggleExpandedPath(state.expandedPaths, path);
 }
 
 /** Walks `path` (a sequence of child indices) down `items`, the real unfiltered tree -- the same path shape a `TreeRow`/`onContextMenu`/`onClick` carries. `null` for an out-of-range index at any depth. */
