@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { boot } from "./harness.ts";
+import { sendButtonId } from "../src/request_bar.ts";
 import { SIDEBAR_TREE_ID } from "../src/sidebar.ts";
+
+/** `ping`'s own stable tab id -- the child index path `sidebar.ts` assigns it in the bundled fixture collection, matching `tests/request_bar.test.ts`'s own `PING_TAB_ID`. */
+const PING_TAB_ID = "tab:3";
 
 test("the app shell renders the sidebar and a status bar", async () => {
   const h = await boot();
@@ -10,6 +14,42 @@ test("the app shell renders the sidebar and a status bar", async () => {
     assert.equal(h.contains("Select a request to get started."), true);
     const statusBar = h.find({ role: "status_bar" });
     assert.ok(statusBar.text.includes("quadrapost"));
+  } finally {
+    h.close();
+  }
+});
+
+// --- regression: no stray glyph in the column left of the sidebar (#40) ---
+//
+// The sidebar is the shell's own leftmost pane, so its own tree rows'
+// leading column -- the one a folder's expand/collapse chevron paints into,
+// a leaf row leaves blank -- is also column 0 of the whole frame, for every
+// row between the filter field (row 0) and the status bar (the last row).
+// Nothing else should ever land there: not a stray letter, not a box-
+// drawing rule. Exercises folders expanded deep enough to fill the tree,
+// several open tabs, a dragged shell split, and a settled Send, the same
+// mix of state a long session builds up, before scanning every one of
+// those rows' own first column.
+
+test("the sidebar's own tree column never paints a stray glyph at column 0", async () => {
+  const h = await boot({ width: 100, height: 30 });
+  try {
+    for (const name of ["echo", "local", "multipart"]) {
+      h.clickText(name);
+    }
+    h.clickText("ping");
+    h.find({ id: "shell-split" }).dragDivider(0.3);
+    h.find({ id: sendButtonId(PING_TAB_ID) }).click();
+
+    const lines = h.screenLines();
+    const statusBarRow = h.locateAll("quadrapost")[0]?.[1] ?? lines.length - 1;
+    for (let row = 1; row < statusBarRow; row++) {
+      const first = lines[row]?.[0] ?? " ";
+      assert.ok(
+        first === " " || first === "▸" || first === "▾",
+        `row ${row} painted ${JSON.stringify(first)} at column 0, expected a chevron or blank; full row: ${JSON.stringify(lines[row])}`,
+      );
+    }
   } finally {
     h.close();
   }

@@ -27,7 +27,7 @@ async function main(): Promise<void> {
   const app = createApp({ collection });
   try {
     if (gui) {
-      app.runNative();
+      app.runNative(`quadrapost — ${collection.name}`);
     } else {
       app.runTui();
     }

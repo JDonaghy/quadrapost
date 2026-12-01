@@ -33,7 +33,7 @@
  * by this id alone, and giving each orientation its own remembered ratio
  * per tab would need a second id per tab this module doesn't track.
  */
-import { Button, Split } from "@quadraui/node/app";
+import { Button, Row, Split } from "@quadraui/node/app";
 import type { Node } from "@quadraui/node/app";
 
 /** The sidebar | main split's own stable id -- built once, never per-tab. */
@@ -83,13 +83,32 @@ export interface MainSplitCallbacks {
  * `src/app.ts` to stack above the request bar -- see this module's own doc
  * for why it sits there rather than between the bar and {@link
  * renderMainSplit}'s own `Split`.
+ *
+ * Wrapped in a `Row`, not returned as a bare `Button`: `LayoutOptions.size`
+ * sizes a child along its *parent's* main axis only (`nodes.d.ts`'s own
+ * doc), and `src/app.ts` stacks this directly inside a `Column`, whose main
+ * axis is vertical -- so a `size: "content"` on the `Button` itself only
+ * ever bounded its height, never its width, leaving the engine's own
+ * cross-axis stretch to size (and hit-test, and paint its background
+ * across) the button's width to the full `Column`, the small toggle
+ * reading as a full-width banner this issue reported. Nesting it one level
+ * inside a `Row` -- whose main axis is horizontal -- makes that same
+ * `size: "content"` bound the button's width instead, to no wider than its
+ * own label; the `Row`'s own width in the enclosing `Column` is itself
+ * `"content"`-sized, to the one row this single child needs, so it still
+ * takes exactly the vertical space it did before this change.
  */
 export function renderOrientationToggle(tabId: string, orientation: ResponseOrientation, callbacks: MainSplitCallbacks): Node {
-  return Button(orientationToggleLabel(orientation), {
-    id: orientationToggleButtonId(tabId),
-    onClick: callbacks.onToggleOrientation,
-    size: "content",
-  });
+  return Row(
+    [
+      Button(orientationToggleLabel(orientation), {
+        id: orientationToggleButtonId(tabId),
+        onClick: callbacks.onToggleOrientation,
+        size: "content",
+      }),
+    ],
+    { size: "content" },
+  );
 }
 
 /**
