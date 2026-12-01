@@ -120,10 +120,15 @@ export function splitUrl(url: string): { base: string; query: string; hash: stri
   return { base, query, hash };
 }
 
-/** The query string (no leading `?`) `params`' own enabled rows encode to, in list order. */
+/**
+ * The query string (no leading `?`) `params`' own enabled rows encode to,
+ * in list order. A nameless row (the trailing empty row with only a
+ * `description` typed into it) encodes to nothing at all -- Bruno never
+ * writes a bare `=` into the URL for one, and neither does this.
+ */
 export function queryStringFromParams(params: readonly KeyValuePair[]): string {
   return params
-    .filter((param) => param.enabled)
+    .filter((param) => param.enabled && param.name !== "")
     .map((param) => `${encodeQueryPart(param.name)}=${encodeQueryPart(param.value)}`)
     .join("&");
 }
@@ -151,18 +156,39 @@ export function urlWithParams(url: string, params: readonly KeyValuePair[]): str
 
 /**
  * `existingParams` after `url`'s own query string wins: every enabled row
- * is replaced outright by {@link paramsFromUrl}`(url)`, in that order;
- * every disabled row in `existingParams` is kept, appended after, exactly
- * as it was.
+ * is replaced outright by {@link paramsFromUrl}`(url)`, in that order,
+ * except each row's own `description` carries over from the enabled row
+ * `existingParams` had of the same name (matched in order, so a repeated
+ * name pairs up by occurrence rather than every row grabbing the first
+ * match) -- the URL itself carries no description of its own, so losing
+ * the old one on every keystroke would make that column unusable; every
+ * disabled row in `existingParams` is kept, appended after, exactly as it
+ * was.
  */
 export function mergeParamsFromUrl(existingParams: readonly KeyValuePair[], url: string): KeyValuePair[] {
   const fromUrl = paramsFromUrl(url);
   const fromUrlNames = new Set(fromUrl.map((param) => param.name));
+  const descriptionsByName = new Map<string, string[]>();
+  for (const param of existingParams) {
+    if (param.enabled && param.description !== undefined) {
+      const queue = descriptionsByName.get(param.name);
+      if (queue === undefined) {
+        descriptionsByName.set(param.name, [param.description]);
+      } else {
+        queue.push(param.description);
+      }
+    }
+  }
+  const merged = fromUrl.map((param) => {
+    const queue = descriptionsByName.get(param.name);
+    const description = queue?.shift();
+    return description === undefined ? param : { ...param, description };
+  });
   // A disabled row survives only if the new URL says nothing at all about
   // its name -- one that *does* reappear there is the live, enabled value
   // now, not a stale duplicate of it.
   const disabled = existingParams.filter((param) => !param.enabled && !fromUrlNames.has(param.name));
-  return [...fromUrl, ...disabled];
+  return [...merged, ...disabled];
 }
 
 /** `rows`' own enabled count, or `null` when there are none -- Bruno shows the sub-tab's bare name then, never a `0` badge. */
