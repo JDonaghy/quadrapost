@@ -7,7 +7,8 @@ import { autoSelectedEnvironmentIndex, setActiveEnvironmentByIndex, unresolvedVa
 import { sendRequest } from "./http.ts";
 import { SHELL_SPLIT_ID, renderMainSplit, renderOrientationToggle, toggleResponseOrientation } from "./layout.ts";
 import type { Collection, KeyValuePair } from "./model.ts";
-import { isSendShortcut, renderRequestBar, urlFormId } from "./request_bar.ts";
+import { isSendShortcut, renderEnvironmentPickerList, renderRequestBar, urlFormId } from "./request_bar.ts";
+import type { RequestBarCallbacks } from "./request_bar.ts";
 import { bodyIdPrefix, getRequestPaneTab, mergeParamsFromUrl, removeRequestPaneTab, renderRequestPane, setBodyMode, urlWithParams } from "./request_pane.ts";
 import type { RequestPaneTabState } from "./request_pane.ts";
 import { getResponseTab, removeResponseTab, renderResponsePane } from "./response_pane.ts";
@@ -271,7 +272,7 @@ export function createApp(options: CreateAppOptions): App {
       onActivate: (id) => activateTab(state.tabs, id),
       onClose: (id) => closeTabAndPane(id),
       renderContent: (tab) => {
-        const requestBar = renderRequestBar(tab, state.collection.environments, state.env, ctx, {
+        const requestBarCallbacks: RequestBarCallbacks = {
           onMethodChange: (id, method) => setTabMethod(state.tabs, id, method),
           onUrlChange: (id, value) => handleUrlChange(id, value),
           onSend: (id) => handleSend(id),
@@ -279,7 +280,9 @@ export function createApp(options: CreateAppOptions): App {
           onEnvironmentPickerOpenChange: (open) => {
             state.env.pickerOpen = open;
           },
-        });
+        };
+        const requestBar = renderRequestBar(tab, state.collection.environments, state.env, ctx, requestBarCallbacks);
+        const envPickerList = renderEnvironmentPickerList(tab, state.collection.environments, state.env, ctx, requestBarCallbacks);
         const pane = getRequestPaneTab(state.requestPane, tab);
         const requestPane = renderRequestPane(tab.id, pane, {
           onParamsChange: (params) => handleParamsChange(tab, pane, params),
@@ -327,13 +330,15 @@ export function createApp(options: CreateAppOptions): App {
         // button and environment picker each claim their own fixed width.
         // The orientation toggle sits above the bar, not between it and the
         // request pane's sub-tabs, so those sub-tabs still land directly
-        // under the bar.
+        // under the bar -- except while the environment picker is open,
+        // when its list drops down between the two.
         const orientationToggle = renderOrientationToggle(tab.id, state.layout.responseOrientation, {
           onToggleOrientation: () => toggleResponseOrientation(state.layout),
         });
         return Column([
           orientationToggle,
           requestBar,
+          ...(envPickerList === null ? [] : [envPickerList]),
           renderMainSplit(tab.id, requestPane, responsePane, state.layout.responseOrientation),
         ]);
       },
