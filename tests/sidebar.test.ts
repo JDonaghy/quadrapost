@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { setTimeout as sleep } from "node:timers/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { boot } from "./harness.ts";
@@ -17,9 +16,6 @@ import {
 } from "../src/sidebar.ts";
 import { loadCollection } from "../src/collection.ts";
 import { TABS_STRIP_ID } from "../src/tabs.ts";
-
-/** Longer than `applyFolderToggle`'s own duplicate-suppression window, so a test using this as a real delay between two actions proves they're two separate clicks rather than a backend's duplicate delivery of one. */
-const PAST_DUPLICATE_WINDOW_MS = 250;
 
 const FIXTURE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "collection");
 
@@ -53,10 +49,10 @@ test("toggling a folder's chevron expands it, revealing its requests", async () 
     const rowTexts = h.find({ id: SIDEBAR_TREE_ID }).rowTexts;
     assert.ok(rowTexts.some((text) => text.includes("multipart-mixed-form-data-file")));
 
-    // A second, later, deliberate click toggles it again, collapsing it
-    // back -- past `applyFolderToggle`'s own duplicate-suppression window,
-    // so this is a real second click, not the artifact under test below.
-    await sleep(PAST_DUPLICATE_WINDOW_MS);
+    // A second, later, deliberate chevron click toggles it again, closing
+    // it back. Both are the same `ToggleSource` ("toggleExpand"), so
+    // `applyFolderToggle` never treats them as a duplicate pair -- no
+    // real delay needed between them, proving this isn't timing-dependent.
     h.find({ id: SIDEBAR_TREE_ID }).row({ text: "multipart" }).toggle();
     assert.deepEqual(h.find({ id: SIDEBAR_TREE_ID }).rowTexts, ["echo", "local", "multipart", "GET     ping"]);
   } finally {
@@ -64,13 +60,14 @@ test("toggling a folder's chevron expands it, revealing its requests", async () 
   }
 });
 
-// Regression coverage for native's own first-click-expands-then-collapses
-// bug: a single physical click can deliver two distinct wire events for
-// the same folder row (a `RowToggleExpand` from the chevron, a
-// `RowClicked` from the row body, or the mirror of either), both of which
-// `src/app.ts` wires to the same folder-toggle path. Dispatched back to
-// back, with nothing a real click wouldn't also produce in between, they
-// must net to exactly one toggle -- not cancel out.
+// Regression coverage for the original bug report: a single physical click
+// on a folder can, this module's best reasoned guess (see
+// `DUPLICATE_TOGGLE_PAIR_WINDOW_MS`'s own doc for why it's a guess, not a
+// captured trace -- this sandbox has no macOS hardware to run `--gui` on),
+// deliver both a chevron's `RowToggleExpand` and the row's own `RowClicked`
+// for that same click. Dispatched back to back, with nothing a real click
+// wouldn't also produce in between, they must net to exactly one toggle --
+// not cancel out -- in either arrival order.
 test("a chevron's RowToggleExpand immediately followed by the row's own RowClicked still nets to one toggle", async () => {
   const h = await boot();
   try {
@@ -87,6 +84,22 @@ test("a chevron's RowToggleExpand immediately followed by the row's own RowClick
   }
 });
 
+test("a row's RowClicked immediately followed by the chevron's own RowToggleExpand still nets to one toggle", async () => {
+  const h = await boot();
+  try {
+    const row = () => h.find({ id: SIDEBAR_TREE_ID }).row({ text: "multipart" });
+    const path = row().path;
+    assert.ok(path !== null);
+
+    h.dispatch({ Tree: [SIDEBAR_TREE_ID, { RowClicked: { path, button: "Left", modifiers: {} } }] });
+    h.dispatch({ Tree: [SIDEBAR_TREE_ID, { RowToggleExpand: { path } }] });
+
+    assert.ok(row().expanded, "the mirrored arrival order must net to one toggle too");
+  } finally {
+    h.close();
+  }
+});
+
 test("a chevron click, then a later separate chevron click, collapses the folder again", async () => {
   const h = await boot();
   try {
@@ -94,7 +107,6 @@ test("a chevron click, then a later separate chevron click, collapses the folder
     row().toggle();
     assert.ok(row().expanded);
 
-    await sleep(PAST_DUPLICATE_WINDOW_MS);
     row().toggle();
     assert.ok(!row().expanded, "a later, separate click must still toggle -- suppression is per-click, not permanent");
   } finally {
@@ -102,24 +114,37 @@ test("a chevron click, then a later separate chevron click, collapses the folder
   }
 });
 
-test("applyFolderToggle suppresses a duplicate call for the same path within its window, but not a later one", () => {
+test("applyFolderToggle never suppresses two calls from the same source, no matter how close together", () => {
   const state = createSidebarState();
-  applyFolderToggle(state, [1], 1000);
+  applyFolderToggle(state, [1], "toggleExpand", 1000);
   assert.equal(state.expandedPaths.has("1"), true);
 
-  // Same path, 10ms later -- the two-wire-events-for-one-click artifact.
-  applyFolderToggle(state, [1], 1010);
-  assert.equal(state.expandedPaths.has("1"), true, "a duplicate within the window must not cancel the first toggle");
+  // Same path, same source (both "toggleExpand" -- a keyboard Right then a
+  // fast Left, or two deliberate chevron clicks), 1ms later: must still
+  // toggle. Suppressing this is exactly the keyboard-dropping regression a
+  // wall-clock-only window caused.
+  applyFolderToggle(state, [1], "toggleExpand", 1001);
+  assert.equal(state.expandedPaths.has("1"), false, "a same-source repeat must always toggle, regardless of timing");
+});
 
-  // Same path, well past the window -- a real second click.
-  applyFolderToggle(state, [1], 2000);
-  assert.equal(state.expandedPaths.has("1"), false, "a later call past the window must still toggle");
+test("applyFolderToggle suppresses a cross-source duplicate for the same path within its window, but not a later one", () => {
+  const state = createSidebarState();
+  applyFolderToggle(state, [1], "toggleExpand", 1000);
+  assert.equal(state.expandedPaths.has("1"), true);
+
+  // Same path, the OTHER source, 10ms later -- the two-wire-events-for-one-click artifact.
+  applyFolderToggle(state, [1], "rowActivate", 1010);
+  assert.equal(state.expandedPaths.has("1"), true, "a cross-source duplicate within the window must not cancel the first toggle");
+
+  // Same path, the other source again, well past the window -- a real second, deliberate action.
+  applyFolderToggle(state, [1], "rowActivate", 2000);
+  assert.equal(state.expandedPaths.has("1"), false, "a later cross-source call past the window must still toggle");
 });
 
 test("applyFolderToggle treats different paths independently, even within the duplicate window", () => {
   const state = createSidebarState();
-  applyFolderToggle(state, [0], 1000);
-  applyFolderToggle(state, [1], 1005);
+  applyFolderToggle(state, [0], "toggleExpand", 1000);
+  applyFolderToggle(state, [1], "rowActivate", 1005);
   assert.equal(state.expandedPaths.has("0"), true);
   assert.equal(state.expandedPaths.has("1"), true);
 });
@@ -138,10 +163,10 @@ test("the keyboard (a click to focus, then Right/Left) expands and collapses a f
     const expanded = h.find({ id: SIDEBAR_TREE_ID }).rowTexts;
     assert.ok(expanded.some((text) => text.includes("params and headers")));
 
-    // Past applyFolderToggle's own duplicate-click window, so this reads
-    // as the separate, deliberate keystroke it is, not a stray repeat of
-    // the Right above.
-    await sleep(PAST_DUPLICATE_WINDOW_MS);
+    // Right then Left both resolve to the same `ToggleSource`
+    // ("toggleExpand"), which `applyFolderToggle` never suppresses against
+    // itself -- no delay needed here, proving a fast keyboard user's input
+    // is never dropped.
     h.press("Left");
     assert.deepEqual(h.find({ id: SIDEBAR_TREE_ID }).rowTexts, ["echo", "local", "multipart", "GET     ping"]);
   } finally {

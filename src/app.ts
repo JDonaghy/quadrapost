@@ -256,8 +256,8 @@ export function createApp(options: CreateAppOptions): App {
       onFilterChange: (text) => {
         state.sidebar.filterText = text;
       },
-      onToggleExpand: (path) => {
-        applyFolderToggle(state.sidebar, path);
+      onToggleExpand: (path, source) => {
+        applyFolderToggle(state.sidebar, path, source);
       },
       onOpenRequest: (request, path) => {
         openTab(state.tabs, path, request);
@@ -412,8 +412,8 @@ export function createApp(options: CreateAppOptions): App {
     const activatedPath = readTreeRowActivated(event, SIDEBAR_TREE_ID);
     if (activatedPath !== null) {
       activateItemAtPath(state.collection.items, activatedPath, {
-        onToggleExpand: (path) => {
-          applyFolderToggle(state.sidebar, path);
+        onToggleExpand: (path, source) => {
+          applyFolderToggle(state.sidebar, path, source);
         },
         onOpenRequest: (request, path) => {
           openTab(state.tabs, path, request);

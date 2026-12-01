@@ -34,8 +34,8 @@ export interface SidebarState {
   expandedPaths: Set<string>;
   /** The tree path a right-click's context menu was opened for, until its menu resolves or is dismissed. */
   pendingContextPath: number[] | null;
-  /** The path key and timestamp of the last folder toggle {@link applyFolderToggle} actually applied, or `null` before the first one -- see that function's doc. */
-  lastToggle: { key: string; atMs: number } | null;
+  /** The path key, origin and timestamp of the last folder toggle {@link applyFolderToggle} actually applied, or `null` before the first one -- see that function's doc. */
+  lastToggle: { key: string; source: ToggleSource; atMs: number } | null;
 }
 
 /** A fresh, empty `SidebarState`: no filter, nothing expanded, no pending menu, no recorded toggle. */
@@ -45,7 +45,7 @@ export function createSidebarState(): SidebarState {
 
 export interface SidebarCallbacks {
   onFilterChange(text: string): void;
-  onToggleExpand(path: number[]): void;
+  onToggleExpand(path: number[], source: ToggleSource): void;
   onOpenRequest(request: RequestNode, path: number[]): void;
   onContextMenuRequested(path: number[], position: Point, request: RequestNode): void;
 }
@@ -72,41 +72,80 @@ export function toggleExpandedPath(expandedPaths: Set<string>, path: readonly nu
 }
 
 /**
- * How close two folder toggles of the exact same path must land, in
- * wall-clock ms, to count as one physical click's own duplicate delivery
- * rather than two separate clicks. Quadraui-node's native backend can
- * report a chevron press and the row's own click as two distinct wire
- * events for one physical click (a `RowToggleExpand` and a `RowClicked`
- * both landing on the same folder row), and both route through this
- * module's shared folder-activation path -- {@link toggleExpandedPath} is
- * a pure toggle, so applying it twice for what the user experienced as a
- * single click cancels itself out (expands, then immediately collapses
- * again). Comfortably longer than two wire events native itself generates
- * for one click (consecutive engine steps, not a fresh round of real
- * hardware input); comfortably shorter than any two clicks a person --
- * or a test -- performs on purpose.
+ * Which kind of input produced a folder-toggle call: the `Tree`'s own
+ * `onToggleExpand` -- a chevron click *or* the keyboard's Left/Right on a
+ * focused folder row, the wire has no way to tell those two apart (both
+ * arrive as the same `RowToggleExpand`/`on_toggle_expand`) -- versus
+ * "activating" the row itself (a left-click on the row body, a
+ * double-click, or Enter on a focused row), all three of which already
+ * shared {@link activateItemAtPath} before this type existed. See
+ * {@link applyFolderToggle}'s own doc for why this split, not a timing
+ * window alone, is what keeps keyboard input safe.
  */
-const DUPLICATE_TOGGLE_WINDOW_MS = 150;
+export type ToggleSource = "toggleExpand" | "rowActivate";
+
+/**
+ * How close two folder toggles of the exact same path, from the two
+ * *different* {@link ToggleSource}s, must land in wall-clock ms to read as
+ * one physical click's own duplicate delivery rather than two separate,
+ * deliberate actions. Only ever consulted when the two calls' sources
+ * differ -- see {@link applyFolderToggle}'s own doc for why a repeat from
+ * the *same* source (notably a keyboard Left/Right pair, or two deliberate
+ * chevron clicks) is never subject to this window at all. This repo has
+ * no way to run `--gui` on real macOS hardware to capture which wire
+ * events one physical click actually produces there (confirmed
+ * unavailable: `docs/parity/GAPS.md`, `NoNativeBackendError` in this
+ * sandbox) -- a chevron's `RowToggleExpand` landing right next to the
+ * row's own `RowClicked` for the same click is this module's best
+ * reasoned guess at the cause of the original bug report, not a captured
+ * trace. If the real cause turns out to be something this window doesn't
+ * cover, a human with macOS hardware needs to capture the real sequence
+ * and adjust this.
+ */
+const DUPLICATE_TOGGLE_PAIR_WINDOW_MS = 150;
 
 /**
  * The one place a folder's expanded/collapsed state actually flips in
- * response to user input: every call site in `src/app.ts` that means
- * "the user (or the keyboard) asked to open/close this folder" goes
- * through this instead of calling {@link toggleExpandedPath} directly, so
- * a duplicate call for the same path within {@link DUPLICATE_TOGGLE_WINDOW_MS}
- * of the previous one -- native's own double-delivery of one physical
- * click, see that constant's doc -- is a no-op rather than a second,
- * state-cancelling toggle. `nowMs` defaults to the real clock; a test
- * overrides it to assert the suppression window deterministically without
- * a real sleep.
+ * response to user input: every call site in `src/app.ts` that means "the
+ * user (or the keyboard) asked to open/close this folder" goes through
+ * this instead of calling {@link toggleExpandedPath} directly.
+ *
+ * It suppresses a call as a duplicate only when BOTH hold: the same path
+ * as the immediately preceding call, AND a *different* {@link
+ * ToggleSource} than that preceding call, AND within {@link
+ * DUPLICATE_TOGGLE_PAIR_WINDOW_MS} of it. Two calls from the *same*
+ * source are never suppressed against each other, no matter how close
+ * together -- a keyboard Left right after a Right (both `"toggleExpand"`)
+ * must each toggle, and dropping the second because it followed "too
+ * fast" is exactly the regression a wall-clock-only window caused. Only a
+ * `"toggleExpand"`/`"rowActivate"` pair landing on the same path is a
+ * candidate for being one physical click's own double delivery rather
+ * than two deliberate actions -- see that constant's own doc for why this
+ * is a reasoned guess, not a confirmed trace. `nowMs` defaults to the
+ * real clock; a test overrides it to assert the window deterministically
+ * without a real sleep.
  */
-export function applyFolderToggle(state: SidebarState, path: readonly number[], nowMs: number = Date.now()): void {
+export function applyFolderToggle(
+  state: SidebarState,
+  path: readonly number[],
+  source: ToggleSource,
+  nowMs: number = Date.now(),
+): void {
   const key = pathKey(path);
   const { lastToggle } = state;
-  if (lastToggle !== null && lastToggle.key === key && nowMs - lastToggle.atMs < DUPLICATE_TOGGLE_WINDOW_MS) {
+  if (
+    lastToggle !== null &&
+    lastToggle.key === key &&
+    lastToggle.source !== source &&
+    nowMs - lastToggle.atMs < DUPLICATE_TOGGLE_PAIR_WINDOW_MS
+  ) {
+    // The paired duplicate of the toggle just applied -- consumed, so a
+    // later call (even one arriving just after this window, or from the
+    // same source again) starts fresh rather than inheriting this slot.
+    state.lastToggle = null;
     return;
   }
-  state.lastToggle = { key, atMs: nowMs };
+  state.lastToggle = { key, source, atMs: nowMs };
   toggleExpandedPath(state.expandedPaths, path);
 }
 
@@ -306,7 +345,7 @@ export function activateItemAtPath(
     return;
   }
   if (item.kind === "folder") {
-    callbacks.onToggleExpand(path);
+    callbacks.onToggleExpand(path, "rowActivate");
   } else if (item.kind === "request") {
     callbacks.onOpenRequest(item, path);
   }
@@ -331,7 +370,7 @@ export function renderSidebar(options: SidebarViewOptions): Node {
     // real current row from here on its own.
     selectedPath: flattened[0]?.path,
     style: TREE_STYLE,
-    onToggleExpand: (path: number[]) => options.onToggleExpand(path),
+    onToggleExpand: (path: number[]) => options.onToggleExpand(path, "toggleExpand"),
     onActivate: (path: number[]) => activate(path),
     onClick: (path: number[], button: MouseButton) => {
       if (button === "Left") {
