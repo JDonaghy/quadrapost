@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { boot } from "./harness.ts";
 import type { Harness } from "./harness.ts";
+import type { RenderCtx } from "@quadraui/node";
 import {
   activeEnvironmentIndex,
   autoSelectedEnvironmentIndex,
@@ -13,6 +14,7 @@ import {
   unresolvedVariablesMessage,
   variableNamesIn,
 } from "../src/env.ts";
+import type { EnvState } from "../src/env.ts";
 import {
   envPickerButtonId,
   envPickerListId,
@@ -20,11 +22,13 @@ import {
   highlightedUrl,
   isSendShortcut,
   methodFieldId,
+  renderRequestBar,
   sendButtonId,
   urlFormId,
 } from "../src/request_bar.ts";
 import { TABS_STRIP_ID } from "../src/tabs.ts";
-import type { Collection } from "../src/model.ts";
+import type { OpenTab } from "../src/tabs.ts";
+import type { Collection, Environment } from "../src/model.ts";
 
 const PING_TAB_ID = "tab:3";
 
@@ -52,6 +56,119 @@ function collectionWithOneEnvironment(url: string, environmentName: string, vari
     environments: [{ name: environmentName, variables: [{ name: variableName, value: variableValue, enabled: true }] }],
   };
 }
+
+// --- pure logic: renderRequestBar's own fixed-item sizing on a pixel (non-TUI) backend ---
+//
+// The headless harness above only ever exercises the TUI backend, whose
+// `RenderCtx.cellGrid()` is `true` and whose `measureText`/`charWidth` are
+// always whole cell counts -- every width `renderRequestBar` computes from
+// them lands on the same numbers the old TUI-tuned constants already did,
+// by construction, so no test built on `boot()` alone can tell the two
+// apart. These stub a `RenderCtx` shaped like a real pixel backend instead
+// -- `cellGrid() === false`, text measured proportionally to its own
+// content, never a clean multiple of a TUI cell -- and call
+// `renderRequestBar` directly, reading the `SizeSpec` it actually wrote
+// onto the method/Send/environment-picker nodes, no live backend needed.
+
+/** A single-field `Form`/`Button`/`List` node's own `layout.size`, as `{Fixed: number}` or `{Weight: number}` (`nodes.js`'s own `sizeWire`) -- loosely typed, like `Node.layout` itself. */
+type WireSize = { Fixed: number } | { Weight: number };
+
+/** A `RenderCtx` stub shaped like a real pixel backend: `cellGrid()` is `false`, and `measureText` returns `text.length * charWidthPx` -- proportional to content, and (for most labels) never a whole multiple of `TUI_CELL_WIDTH_PX`, the shape a real font's own metrics take and a cell-grid stub's never would. */
+function fakePixelCtx(charWidthPx: number, widths: Readonly<Record<string, number>> = {}): RenderCtx {
+  return {
+    measureText: (text: string) => [widths[text] ?? text.length * charWidthPx, charWidthPx * 2],
+    charWidth: () => charWidthPx,
+    cellGrid: () => false,
+    scale: () => 1,
+    lineHeight: () => charWidthPx * 2,
+    themeToken: () => null,
+    styleToken: () => null,
+  } as RenderCtx;
+}
+
+/** A minimal `OpenTab` for calling `renderRequestBar` directly, bypassing `boot()`/the TUI harness entirely. */
+function fakeTab(url: string, method = "GET"): OpenTab {
+  return {
+    id: "fake-tab",
+    path: [0],
+    request: { kind: "request", name: "fake", seq: 1, method, url, params: [], headers: [], body: { mode: "none" } },
+    method,
+    url,
+  };
+}
+
+const NOOP_CALLBACKS = {
+  onMethodChange: () => {},
+  onUrlChange: () => {},
+  onSend: () => {},
+  onEnvironmentChange: () => {},
+  onEnvironmentPickerOpenChange: () => {},
+};
+
+/** `renderRequestBar`'s own bar `Row`'s four children (method form, URL form, Send button, environment picker), read straight off the built `Node` tree -- `Column.children.items[0]` is the `Row`, `Row.children.items` its own four, in {@link renderRequestBar}'s own order. */
+function barRowItems(tab: OpenTab, environments: readonly Environment[], envState: EnvState, ctx: RenderCtx): { layout: { size: WireSize } }[] {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- `Node.children` is a loosely-typed wire shape; see this section's own doc.
+  const column = renderRequestBar(tab, environments, envState, ctx, NOOP_CALLBACKS) as any;
+  return column.children.items[0].children.items;
+}
+
+test("on a pixel backend, the method dropdown, Send button and environment picker are sized from the backend's own measured text, not the TUI-tuned numbers", () => {
+  const ctx = fakePixelCtx(11.3); // a fractional char width -- never a TUI cell count, and never a multiple of one either.
+  const envState = createEnvState();
+  const environments: readonly Environment[] = [{ name: "Local", variables: [] }];
+
+  const [methodForm, urlForm, sendButton, envPicker] = barRowItems(fakeTab("http://x"), environments, envState, ctx);
+
+  // "OPTIONS" (7 chars, the widest HTTP method) plus 4 chars of chrome room.
+  assert.deepEqual(methodForm!.layout.size, { Fixed: Math.ceil((7 + 4) * 11.3) });
+  // The URL field is still the row's only flexible share.
+  assert.deepEqual(urlForm!.layout.size, { Weight: 1 });
+  // "Send" (4 chars) plus 4 chars of chrome room.
+  assert.deepEqual(sendButton!.layout.size, { Fixed: Math.ceil((4 + 4) * 11.3) });
+  // "No Environment ▾" (16 chars, the widest of "No Environment"/"Local") plus 4 chars of chrome room.
+  assert.deepEqual(envPicker!.layout.size, { Fixed: Math.ceil((16 + 4) * 11.3) });
+
+  // None of these TUI-tuned old constants (88, 64, a "content" measurement)
+  // survive unchanged on this backend -- proof this bar's own sizing is
+  // actually reading `ctx`, not reproducing a guess tuned for one backend.
+  assert.notDeepEqual(methodForm!.layout.size, { Fixed: 88 });
+  assert.notDeepEqual(sendButton!.layout.size, { Fixed: 64 });
+});
+
+test("every fixed-width item's own size is a whole number of pixels, even when the backend's own measurements are fractional", () => {
+  // `nodes.js`'s own `sizeWire` throws `TypeError: size must be a whole
+  // number of pixels` on anything else -- confirmed against a running
+  // harness with this exact stub before this fix's own `Math.ceil` -- the
+  // crash a real proportional native font's metrics (never whole numbers)
+  // would have hit on every one of this bar's own fixed-width items.
+  const ctx = fakePixelCtx(11.3);
+  const envState = createEnvState();
+  const environments: readonly Environment[] = [{ name: "Local", variables: [] }, { name: "Prod", variables: [] }];
+
+  assert.doesNotThrow(() => barRowItems(fakeTab("http://x"), environments, envState, ctx));
+
+  const [methodForm, , sendButton, envPicker] = barRowItems(fakeTab("http://x"), environments, envState, ctx);
+  for (const item of [methodForm, sendButton, envPicker]) {
+    const size = item!.layout.size as { Fixed: number };
+    assert.ok(Number.isInteger(size.Fixed), `expected a whole number of pixels, got ${size.Fixed}`);
+  }
+});
+
+test("the environment picker is sized from each choice's own measured width, not its character count", () => {
+  // "Prod ▾" is the shortest choice by character count, but this stub
+  // measures it as the widest -- the shape a proportional font (where a
+  // capital "P" or a wide glyph can outmeasure a longer run of narrow
+  // ones) takes on a real native backend. `widest` must pick this one by
+  // measured width, not `string.length`, for the picker to stay wide
+  // enough for it.
+  const ctx = fakePixelCtx(10, { "No Environment": 50, Local: 10, Prod: 200, "Prod ▾": 200 });
+  const envState = createEnvState();
+  const environments: readonly Environment[] = [{ name: "Local", variables: [] }, { name: "Prod", variables: [] }];
+
+  const [, , , envPicker] = barRowItems(fakeTab("http://x"), environments, envState, ctx);
+
+  assert.deepEqual(envPicker!.layout.size, { Fixed: Math.ceil(200 + 4 * 10) });
+});
 
 // --- black-box: method dropdown, URL edits, environment switch, Send ---
 
@@ -190,6 +307,27 @@ test("the Send button and the environment picker stay fully inside the pane at b
     } finally {
       h.close();
     }
+  }
+});
+
+test("below a minimum width, the URL field is the only item that shrinks -- the method dropdown, Send and environment picker keep their own full label", async () => {
+  const h = await boot({ width: 55, height: 24 });
+  try {
+    h.clickText("ping"); // url: {{host}}/ping
+
+    // The three fixed-width items -- `methodForm`'s own `SizeSpec` number,
+    // `sendButton`'s, `envPicker`'s -- still paint their own full label...
+    assert.equal(h.locateAll("GET ▾").length, 1);
+    assert.equal(h.locateAll("[ Send ]").length, 1);
+    assert.equal(h.locateAll("No Environment ▾").length, 1);
+
+    // ...while the URL field, the row's only `1fr` share, has been
+    // squeezed down to where it can no longer show its own value at all --
+    // proof something had to give at this width, and it was `urlForm`,
+    // never one of the three fixed items.
+    assert.equal(h.locateAll("{{host}}/ping").length, 0);
+  } finally {
+    h.close();
   }
 });
 

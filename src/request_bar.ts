@@ -118,12 +118,33 @@ const UNDEFINED_VAR_COLOR: Color = { r: 224, g: 108, b: 117, a: 255 };
 const VARIABLE_TOKEN = /\{\{\s*([^{}]+?)\s*\}\}/g;
 
 /**
- * One TUI cell's own portable-pixel width -- `SizeSpec`'s own doc (`@quadraui/node/app`): "a TUI cell is 8 px wide and 16 px tall, so `size: 32` is two rows of a `Column` on TUI". The only backend this bar's own width math (below) ever has to convert for: every pixel backend's `RenderCtx` already reports (and expects) real portable pixels directly.
+ * One TUI cell's own portable-pixel width -- `SizeSpec`'s own doc
+ * (`@quadraui/node/app`): "a TUI cell is 8 px wide and 16 px tall, so
+ * `size: 32` is two rows of a `Column` on TUI". The only backend this
+ * bar's own width math (below) ever has to convert for: every pixel
+ * backend's `RenderCtx` already reports (and expects) real portable pixels
+ * directly.
  */
 const TUI_CELL_WIDTH_PX = 8;
 
 /**
- * `ctx.measureText(text)`'s own `[width, _]` (`RenderCtx`'s own doc, `@quadraui/node`'s top-level `index.d.ts`), turned into the portable pixels `SizeSpec`'s numeric `size` expects. A no-op on every pixel backend -- `ctx.cellGrid()` is `false` there, and its own native units already are portable pixels -- `* TUI_CELL_WIDTH_PX` on the cell-grid TUI backend, where the same measurement comes back in whole cells instead.
+ * `ctx.measureText(text)`'s own `[width, _]` (`RenderCtx`'s own doc,
+ * `@quadraui/node`'s top-level `index.d.ts`), turned into the portable
+ * pixels `SizeSpec`'s numeric `size` expects. A no-op on every pixel
+ * backend -- `ctx.cellGrid()` is `false` there, and its own native units
+ * already are portable pixels -- `* TUI_CELL_WIDTH_PX` on the cell-grid
+ * TUI backend, where the same measurement comes back in whole cells
+ * instead.
+ *
+ * No further `/ ctx.scale()` conversion on top of that: `wire.d.ts`'s own
+ * `Form::label_width`/`Form::min_control_width` doc -- the same portable
+ * `SizeSpec`-shaped numeric pixel space this bar's own `size` writes into
+ * -- names native units explicitly as "device pixels for GTK / macOS /
+ * Win", not DIPs scaled back down to 1x. `measureText`'s own "native
+ * units" are that backend's real text-layout measurement at that same
+ * working resolution, so both ends of this assignment already agree on
+ * Retina (`ctx.scale() > 1`): a 2x bigger glyph gets a 2x bigger `size`,
+ * not a doubled mismatch.
  */
 function measuredWidthPx(ctx: RenderCtx, text: string): number {
   const [width] = ctx.measureText(text, "chrome");
@@ -157,19 +178,46 @@ const CHROME_ALLOWANCE_CHARS = 4;
  * plus {@link CHROME_ALLOWANCE_CHARS}' own chrome room, instead of a single
  * constant pixel guess that fit one backend's own chrome by coincidence
  * (see this module's own doc for the native/TUI gap that guess produced).
+ *
+ * Rounded up with `Math.ceil`: `measureText`/`charWidth` return whole cell
+ * counts on TUI, but a real pixel backend's own font metrics are not
+ * guaranteed integers (confirmed against a running harness with a
+ * fractional stub `RenderCtx`), and every `SizeSpec` numeric `size`
+ * (`nodes.js`'s own `sizeWire`) throws `TypeError: size must be a whole
+ * number of pixels` on anything else -- a crash this bar's own fixed-width
+ * items on native would have been one `measureText` call away from, not
+ * just the clip/off-screen width mismatch the issue reports. Rounding up
+ * rather than down keeps the chrome room this label's own width needs,
+ * instead of shaving a fractional pixel off it.
  */
 function fixedItemWidthPx(ctx: RenderCtx, label: string): number {
-  return measuredWidthPx(ctx, label) + CHROME_ALLOWANCE_CHARS * charWidthPx(ctx);
+  return Math.ceil(measuredWidthPx(ctx, label) + CHROME_ALLOWANCE_CHARS * charWidthPx(ctx));
 }
 
-/** The longest of `choices` by character count -- this bar's own fixed-width items are sized from whichever choice is widest, not a fixed index. */
-function widest(choices: readonly string[]): string {
-  return choices.reduce((a, b) => (b.length > a.length ? b : a), "");
+/**
+ * The widest of `choices` by real measured width on `ctx`'s own backend,
+ * not by `string.length` -- on a proportional native chrome font the
+ * longest string need not be the widest one, and `.length` counts UTF-16
+ * units rather than rendered width either way. Measuring every choice costs
+ * nothing next to a frame already measuring one label's width per
+ * fixed-width item.
+ */
+function widest(ctx: RenderCtx, choices: readonly string[]): string {
+  let widestChoice = choices[0] ?? "";
+  let widestWidth = widestChoice.length > 0 ? measuredWidthPx(ctx, widestChoice) : 0;
+  for (const choice of choices.slice(1)) {
+    const width = measuredWidthPx(ctx, choice);
+    if (width > widestWidth) {
+      widestChoice = choice;
+      widestWidth = width;
+    }
+  }
+  return widestChoice;
 }
 
-/** The method dropdown's own fixed width, in portable pixels -- {@link fixedItemWidthPx} applied to the widest of {@link HTTP_METHODS} ("OPTIONS"). `size: "content"` measures a `DropdownField` with `labelPosition: "Hidden"` as zero-width (confirmed against a running harness), leaving it invisible in its `Row`; an explicit size is this bar's workaround. */
+/** The method dropdown's own fixed width, in portable pixels -- {@link fixedItemWidthPx} applied to the widest (by measured width) of {@link HTTP_METHODS}. `size: "content"` measures a `DropdownField` with `labelPosition: "Hidden"` as zero-width (confirmed against a running harness), leaving it invisible in its `Row`; an explicit size is this bar's workaround. */
 function methodFormWidth(ctx: RenderCtx): number {
-  return fixedItemWidthPx(ctx, widest(HTTP_METHODS));
+  return fixedItemWidthPx(ctx, widest(ctx, HTTP_METHODS));
 }
 
 /**
@@ -256,7 +304,7 @@ export interface RequestBarCallbacks {
 function renderEnvironmentPicker(tab: OpenTab, environments: readonly Environment[], envState: EnvState, ctx: RenderCtx, callbacks: RequestBarCallbacks): Node {
   const choices = environmentChoices(environments);
   const activeIdx = activeEnvironmentIndex(environments, envState.activeName);
-  const width = fixedItemWidthPx(ctx, `${widest(choices)} ▾`);
+  const width = fixedItemWidthPx(ctx, `${widest(ctx, choices)} ▾`);
   if (!envState.pickerOpen) {
     return Button(`${choices[activeIdx]} ▾`, {
       id: envPickerButtonId(tab.id),
