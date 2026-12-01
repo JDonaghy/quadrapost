@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { harness } from "@quadraui/node/testing";
+import { createApp } from "../src/app.ts";
 import { boot } from "./harness.ts";
 import {
   SIDEBAR_FILTER_FIELD_ID,
@@ -97,6 +101,87 @@ test("a row's RowClicked immediately followed by the chevron's own RowToggleExpa
     assert.ok(row().expanded, "the mirrored arrival order must net to one toggle too");
   } finally {
     h.close();
+  }
+});
+
+test("two row clicks then a double-click on a folder (RowClicked, RowClicked, RowDoubleClicked) toggle it three times, ending expanded", async () => {
+  const h = await boot();
+  try {
+    const row = () => h.find({ id: SIDEBAR_TREE_ID }).row({ text: "multipart" });
+    const path = row().path;
+    assert.ok(path !== null);
+
+    // All three are the same `ToggleSource` ("rowActivate"), so none is
+    // ever suppressed against another, however fast they arrive: the
+    // outcome is three plain toggles, not something that depends on timing.
+    h.dispatch({ Tree: [SIDEBAR_TREE_ID, { RowClicked: { path, button: "Left", modifiers: {} } }] });
+    h.dispatch({ Tree: [SIDEBAR_TREE_ID, { RowClicked: { path, button: "Left", modifiers: {} } }] });
+    h.dispatch({ Tree: [SIDEBAR_TREE_ID, { RowDoubleClicked: { path } }] });
+
+    assert.ok(row().expanded);
+  } finally {
+    h.close();
+  }
+});
+
+/** Boots the app with its wire-event trace pointed at a fresh temp file; returns the harness, a reader for the Tree events traced since the last `clear()`, and a cleanup. */
+async function bootTraced(): Promise<{
+  h: ReturnType<typeof harness>;
+  treeEvents: () => string[];
+  clear: () => void;
+  cleanup: () => void;
+}> {
+  const dir = mkdtempSync(join(tmpdir(), "quadrapost-trace-"));
+  const tracePath = join(dir, "events.jsonl");
+  const collection = await loadCollection(FIXTURE_ROOT);
+  const h = harness(createApp({ width: 80, height: 24, collection, eventTracePath: tracePath }));
+  const treeEvents = (): string[] =>
+    readFileSync(tracePath, "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line).event)
+      .filter((event) => typeof event === "object" && event !== null && "Tree" in event)
+      .map((event) => Object.keys(event.Tree[1])[0] as string);
+  const clear = (): void => writeFileSync(tracePath, "");
+  const cleanup = (): void => {
+    h.close();
+    rmSync(dir, { recursive: true, force: true });
+  };
+  return { h, treeEvents, clear, cleanup };
+}
+
+// The TUI half of the per-click event comparison: what the terminal
+// backend delivers for one real mouse click (press + release, hit-tested
+// by the engine) on a folder's chevron and on its row body. Run the app
+// with `QUADRAPOST_TRACE_EVENTS=<file>` under `--gui` and click once on
+// the same targets to capture the native half.
+test("the TUI delivers exactly one RowToggleExpand for one click on a folder's chevron, which leaves it expanded", async () => {
+  const { h, treeEvents, clear, cleanup } = await bootTraced();
+  try {
+    clear();
+    // `locateAll` reports a match's centre; the chevron is the centre of
+    // the match's first cell.
+    const label = "▸ multipart";
+    const [centreX, y] = h.locateAll(label)[0] as [number, number];
+    h.clickAt(centreX - label.length / 2 + 0.5, y);
+
+    assert.deepEqual(treeEvents(), ["RowToggleExpand"]);
+    assert.ok(h.find({ id: SIDEBAR_TREE_ID }).row({ text: "multipart" }).expanded);
+  } finally {
+    cleanup();
+  }
+});
+
+test("the TUI delivers exactly one RowClicked for one click on a folder's row body, which leaves it expanded", async () => {
+  const { h, treeEvents, clear, cleanup } = await bootTraced();
+  try {
+    clear();
+    h.clickText("multipart");
+
+    assert.deepEqual(treeEvents(), ["RowClicked"]);
+    assert.ok(h.find({ id: SIDEBAR_TREE_ID }).row({ text: "multipart" }).expanded);
+  } finally {
+    cleanup();
   }
 });
 

@@ -91,16 +91,18 @@ export type ToggleSource = "toggleExpand" | "rowActivate";
  * deliberate actions. Only ever consulted when the two calls' sources
  * differ -- see {@link applyFolderToggle}'s own doc for why a repeat from
  * the *same* source (notably a keyboard Left/Right pair, or two deliberate
- * chevron clicks) is never subject to this window at all. This repo has
- * no way to run `--gui` on real macOS hardware to capture which wire
- * events one physical click actually produces there (confirmed
- * unavailable: `docs/parity/GAPS.md`, `NoNativeBackendError` in this
- * sandbox) -- a chevron's `RowToggleExpand` landing right next to the
- * row's own `RowClicked` for the same click is this module's best
- * reasoned guess at the cause of the original bug report, not a captured
- * trace. If the real cause turns out to be something this window doesn't
- * cover, a human with macOS hardware needs to capture the real sequence
- * and adjust this.
+ * chevron clicks) is never subject to this window at all.
+ *
+ * The TUI backend delivers exactly one Tree event per physical click --
+ * one `RowToggleExpand` for the chevron, one `RowClicked` for the row
+ * body (pinned by `tests/sidebar.test.ts`'s traced-click tests) -- so it
+ * never reaches this window. What the native backend delivers for the
+ * same click is not captured: a chevron's `RowToggleExpand` arriving
+ * next to the row's own `RowClicked` is the reasoned guess this window
+ * covers. Running the app with `QUADRAPOST_TRACE_EVENTS=<file>` under
+ * `--gui` (see `CreateAppOptions.eventTracePath` in `src/app.ts`) records
+ * the real sequence; a same-source pair there (two `RowClicked`s, or a
+ * `RowClicked` plus a `RowActivated`) is not covered by this window.
  */
 const DUPLICATE_TOGGLE_PAIR_WINDOW_MS = 150;
 

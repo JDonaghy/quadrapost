@@ -1,3 +1,4 @@
+import { appendFileSync } from "node:fs";
 import { App, Column, SidebarPanel, Split } from "@quadraui/node/app";
 import type { Renderable } from "@quadraui/node/app";
 import type { RenderCtx } from "@quadraui/node";
@@ -47,6 +48,15 @@ export interface CreateAppOptions {
   height?: number;
   /** The Bruno collection to show, already loaded off disk (see `src/collection.ts`'s `loadCollection`). */
   collection: Collection;
+  /**
+   * A file to append every raw wire event to, one JSON line each
+   * (`{"atMs": <Date.now()>, "event": <wire event>}`), before the runtime
+   * routes it. Defaults to the `QUADRAPOST_TRACE_EVENTS` environment
+   * variable; unset (the default) traces nothing. Exists so one physical
+   * click on a sidebar folder can be captured under `--gui` and compared
+   * with the TUI's -- see `applyFolderToggle` in `src/sidebar.ts`.
+   */
+  eventTracePath?: string;
 }
 
 /** Builds the quadrapost app shell, ready for `runTui()`/`runNative()` or a test harness. */
@@ -463,5 +473,25 @@ export function createApp(options: CreateAppOptions): App {
   } else {
     appInstance = new App({ view, onEvent, quitKeys: false });
   }
+  const tracePath = options.eventTracePath ?? process.env.QUADRAPOST_TRACE_EVENTS;
+  if (tracePath !== undefined && tracePath !== "") {
+    traceWireEvents(appInstance, tracePath);
+  }
   return appInstance;
+}
+
+/**
+ * Wraps `app._handle` -- the single entry every wire event from the backend
+ * (TUI, native, or a test's `dispatch`) passes through before routing --
+ * so each event is appended to `path` as a JSON line first. `_handle` is
+ * the runtime's own "exposed for tests" entry point; `@quadraui/node/app`
+ * has no public hook for observing raw events before they are routed to
+ * node callbacks, so this reads that one instead.
+ */
+function traceWireEvents(app: App, path: string): void {
+  const handle = app._handle.bind(app);
+  app._handle = (event: unknown) => {
+    appendFileSync(path, `${JSON.stringify({ atMs: Date.now(), event })}\n`);
+    return handle(event);
+  };
 }
