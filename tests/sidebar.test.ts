@@ -236,6 +236,29 @@ test("pressing Enter on a focused request row opens it", async () => {
   }
 });
 
+test("Down from the sidebar filter moves focus into the tree, and Enter opens the focused row", async () => {
+  const h = await boot();
+  try {
+    h.find({ id: SIDEBAR_FILTER_FORM_ID }).focus();
+    h.type("ping");
+    assert.deepEqual(h.find({ id: SIDEBAR_TREE_ID }).rowTexts, ["GET     ping"]);
+
+    // Down leaves the filter's own `Form` -- it has no further field to
+    // move to -- and reaches `onEvent` as a plain `KeyPressed`, which calls
+    // `setFocus` on the tree the same way Bruno's own filter does. The
+    // queued focus move only takes effect once this dispatch returns
+    // (`setFocus`'s own doc), so it's the *next* key -- Enter -- that a real
+    // backend actually routes to the tree; checking `app._focusedId` here
+    // would miss that, since it only mirrors a `FocusChanged` the backend
+    // chooses to broadcast, not a programmatic `setFocus` call.
+    h.press("Down");
+    h.press("Enter");
+    assert.deepEqual(h.find({ id: TABS_STRIP_ID }).tabs.map((tab) => tab.title), ["GET ping"]);
+  } finally {
+    h.close();
+  }
+});
+
 test("keyboard only: Tab reaches the tree through the runtime's own focus cycle (no direct .focus()), Down and Enter open the filtered match", async () => {
   const h = await boot();
   try {

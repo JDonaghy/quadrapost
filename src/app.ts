@@ -353,8 +353,11 @@ export function createApp(options: CreateAppOptions): App {
    * through a `Tabs` node option), the request bar's own `Ctrl+Enter`
    * Send shortcut, read the same way for the same reason, this app's own
    * Ctrl+Q/Cmd+Q/Ctrl+C quit shortcut ({@link isQuitShortcut}), Escape while
-   * the sidebar filter holds focus, Escape while the active tab's own URL
-   * field holds focus ({@link blurFocus}), and every keystroke while a
+   * the sidebar filter holds focus, Down while the sidebar filter holds
+   * focus and there's no further `Form` field to move to (moves focus into
+   * the tree via `setFocus`, Bruno's own filter-to-tree behaviour), Escape
+   * while the active tab's own URL field holds focus ({@link blurFocus}),
+   * and every keystroke while a
    * JSON body's own `Editor` holds focus -- each a plain, unscoped
    * `KeyPressed` (unlike `Tree`/`TabBar`/..., a focused `Form` field's key
    * events reach `onEvent` with no focus-scoped wrapper of their own, and
@@ -386,6 +389,10 @@ export function createApp(options: CreateAppOptions): App {
     }
     if (parsedKey?.key === "Escape" && appInstance._focusedId === SIDEBAR_FILTER_FORM_ID) {
       state.sidebar.filterText = "";
+      return;
+    }
+    if (parsedKey?.key === "Down" && appInstance._focusedId === SIDEBAR_FILTER_FORM_ID) {
+      appInstance.actions.setFocus(SIDEBAR_TREE_ID);
       return;
     }
     if (
