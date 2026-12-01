@@ -165,12 +165,22 @@ export function mergeParamsFromUrl(existingParams: readonly KeyValuePair[], url:
   return [...fromUrl, ...disabled];
 }
 
+/** `rows`' own enabled count, or `null` when there are none -- Bruno shows the sub-tab's bare name then, never a `0` badge. */
+function enabledCount(rows: readonly KeyValuePair[]): number | null {
+  const count = rows.filter((row) => row.enabled).length;
+  return count === 0 ? null : count;
+}
+
 function subTabTitle(kind: SubTabKind, pane: RequestPaneTabState): string {
   switch (kind) {
-    case "params":
-      return `Params ${pane.params.length}`;
-    case "headers":
-      return `Headers ${pane.headers.length}`;
+    case "params": {
+      const count = enabledCount(pane.params);
+      return count === null ? "Params" : `Params ${count}`;
+    }
+    case "headers": {
+      const count = enabledCount(pane.headers);
+      return count === null ? "Headers" : `Headers ${count}`;
+    }
     case "body":
       return "Body";
     case "auth":
@@ -228,6 +238,10 @@ export function renderRequestPane(tabId: string, pane: RequestPaneTabState, call
             onGridStateChange: callbacks.onParamsGridStateChange,
             onChange: callbacks.onParamsChange,
             onBlurRequested: callbacks.onBlurRequested,
+            // Bruno's own Params table paints a "Query" title above it --
+            // Headers and `body_editor.ts`'s own form-url-encoded fields
+            // table get no heading of their own.
+            title: "Query",
           })
         : kind === "headers"
           ? renderKvTable(pane.headers, {

@@ -4,11 +4,22 @@
  * of quadrapost (sidebar, tabs, request/response panes) reads.
  */
 
-/** A single param or header row, each independently togglable in Bruno's UI. */
+/**
+ * A single param or header row, each independently togglable in Bruno's UI.
+ *
+ * `description` is Bruno's own free-text note on a row, edited through the
+ * Description column `kv_table.ts` paints alongside Name/Value. `@usebruno/
+ * lang`'s `bruToJsonV2` already exposes it (a `@description(...)` annotation
+ * on a `params`/`headers` row), so `src/collection.ts` loads it off disk when
+ * present; quadrapost never writes to a `.bru` file, so an edit here lives
+ * only in memory for the life of the open tab, same as every other edit this
+ * module's own callers make.
+ */
 export interface KeyValuePair {
   name: string;
   value: string;
   enabled: boolean;
+  description?: string;
 }
 
 /**

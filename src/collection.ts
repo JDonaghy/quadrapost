@@ -176,7 +176,11 @@ function toKeyValueList(raw: unknown): KeyValuePair[] {
     if (!isRecord(item) || typeof item.name !== "string" || item.name.length === 0) {
       continue;
     }
-    result.push({ name: item.name, value: stringifyValue(item.value), enabled: item.enabled !== false });
+    const pair: KeyValuePair = { name: item.name, value: stringifyValue(item.value), enabled: item.enabled !== false };
+    if (typeof item.description === "string" && item.description.length > 0) {
+      pair.description = item.description;
+    }
+    result.push(pair);
   }
   return result;
 }
