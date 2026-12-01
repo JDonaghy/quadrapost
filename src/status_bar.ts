@@ -14,8 +14,11 @@
  * itself (`state.ts`), not off that tab's own `TabResponseState`
  * (`response_pane.ts`): `lastSendRequest` carries its own settled outcome,
  * so this stays correct even after the tab it came from has closed and
- * `response[tabId]` no longer exists. `null` before any Send at all. The
- * literal `"Sent <method> <url>"` prefix is load-bearing:
+ * `response[tabId]` no longer exists. {@link lastRequestStatus} hides it as
+ * soon as a *different* tab becomes active, so it never reads as the
+ * active tab's own status when it belongs to one the operator switched
+ * away from. `null` before any Send at all. The literal `"Sent <method>
+ * <url>"` prefix is load-bearing:
  * `tests/request_bar.test.ts` already asserts on it from before this
  * module existed, so it stays exactly as it was, with the status/timing
  * appended after `" · "`.
@@ -64,6 +67,16 @@ function lastRequestStatus(state: AppState): LastRequestStatus | null {
   if (sent === null) {
     return null;
   }
+  // Belongs to whichever tab is active -- switching to a *different* open
+  // tab hides it immediately, rather than showing a previous tab's stale
+  // "Error"/"200 OK" next to a request that was never sent. `activeId ===
+  // null` (every tab closed, including the one this was sent from) is the
+  // one case this still shows through: nothing else to switch to, and
+  // `state.ts`'s own `LastSendRequest` doc covers that "survives its own
+  // tab closing" case.
+  if (state.tabs.activeId !== null && state.tabs.activeId !== sent.tabId) {
+    return null;
+  }
   const { method, url, elapsedMs } = sent;
   switch (sent.status) {
     case "success":
@@ -86,18 +99,18 @@ function statusLabel(status: LastRequestStatus): string {
 /**
  * `StatusBarSegment` (`wire.d.ts`) has no separator/spacing field of its
  * own, and `StatusBar` lays adjacent segments edge to edge with no gap --
- * `docs/parity/GAPS.md` tracks this as a quadraui gap, still visible on
- * the collection name/`Env:` pair at this bar's own left side. Padding
- * every segment's own text this way, tried once, cost enough columns at
+ * `docs/parity/GAPS.md` tracks this as a quadraui gap. Padding every
+ * segment's own text this way, tried once, cost enough columns at
  * `tests/request_bar.test.ts`'s own plain 80-column test width to overflow
  * a bar that otherwise fits exactly, which `StatusBar` answers by dropping
- * a whole segment rather than truncating one. A single leading space on
- * just the app name -- this bar's own last segment, always -- costs far
- * less: confirmed against a running harness at that same 80-column width,
- * `StatusBar` absorbs it entirely out of the blank fill it already stretches
- * between the left and right groups, so nothing is dropped or truncated.
- * {@link renderStatusBar} pads that one segment's own text; the rest of
- * this gap (every other adjacent pair) stays tracked upstream.
+ * a whole segment rather than truncating one. A single leading space (or,
+ * for the collection name/`Env:` pair, `" · "`) on just the segment that
+ * follows the gap costs far less: confirmed against a running harness at
+ * that same 80-column width, `StatusBar` absorbs each one entirely out of
+ * the blank fill it already stretches between the left and right groups,
+ * so nothing is dropped or truncated. {@link renderStatusBar} pads both of
+ * those two segments' own text this way; every other adjacent pair stays
+ * tracked upstream.
  */
 function segment(text: string): StatusBarSegment {
   return { text, fg: STATUS_TEXT_COLOR, bg: STATUS_BG_COLOR };
@@ -105,7 +118,13 @@ function segment(text: string): StatusBarSegment {
 
 /** Builds the status bar's own `StatusBar` node from {@link statusBarInfo}'s output. */
 export function renderStatusBar(info: StatusBarInfo): Node {
-  const left = [segment(info.collectionName), segment(`Env: ${info.environmentLabel}`)];
+  // A leading " · " on the `Env:` segment, the same app-side workaround
+  // `segment`'s own doc explains for the right side's "quadrapost" segment
+  // -- padding *every* adjacent pair this way was tried and reverted (see
+  // that doc and `docs/parity/GAPS.md`), but this one pair reads as a
+  // single run-on word (`"bruno-testbenchEnv: No Environment"`) without
+  // it, so it gets the same narrow, measured fix.
+  const left = [segment(info.collectionName), segment(` · Env: ${info.environmentLabel}`)];
   const right: StatusBarSegment[] = [];
   if (info.lastRequest !== null) {
     right.push(segment(statusLabel(info.lastRequest)));

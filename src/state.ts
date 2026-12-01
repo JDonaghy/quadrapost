@@ -33,7 +33,13 @@ export type LastSendRequestStatus = "sending" | "success" | "error" | "cancelled
  * `TabResponseState` every render. That's deliberate: `response[tabId]` is
  * dropped the moment its tab closes (`closeTabAndPane`), but this "last
  * request" summary is meant to outlive the tab it came from -- `status_bar.ts`
- * reads straight off this and never touches `response` at all.
+ * reads straight off this and never touches `response` at all. It still
+ * belongs to one specific tab, though: `status_bar.ts`'s own
+ * `lastRequestStatus` hides it the moment a *different* tab becomes
+ * active, so switching tabs never leaves a previous tab's "Error"/"200 OK"
+ * sitting next to a request nobody just sent. It only outlives a tab close
+ * because closing drops `activeId` to `null` (or to whichever tab takes
+ * its place) rather than leaving it pointed at this one.
  */
 export interface LastSendRequest {
   tabId: string;

@@ -45,6 +45,31 @@ function collectionFor(url: string): Collection {
   return { name: "status bar fixture", items: [request], environments: [{ name: "Local", variables: [] }] };
 }
 
+/** Two requests, opened at `[0]` (`tab:0`) and `[1]` (`tab:1`) -- for a test that sends from one tab, then switches to the other. */
+function twoRequestCollection(): Collection {
+  const requestA: RequestNode = {
+    kind: "request",
+    name: "request a",
+    seq: 1,
+    method: "POST",
+    url: "{{missing}}/a",
+    params: [],
+    headers: [],
+    body: { mode: "none" },
+  };
+  const requestB: RequestNode = {
+    kind: "request",
+    name: "request b",
+    seq: 2,
+    method: "GET",
+    url: "https://example.test/b",
+    params: [],
+    headers: [],
+    body: { mode: "none" },
+  };
+  return { name: "status bar fixture", items: [requestA, requestB], environments: [] };
+}
+
 /** Polls (re-rendering each time) until `predicate` is true -- a real socket settles off this call stack. */
 async function waitFor(h: Harness, predicate: () => boolean, timeoutMs = 3000): Promise<void> {
   const start = Date.now();
@@ -127,6 +152,31 @@ test("the orientation toggle switches the request | response split between side-
 
     h.find({ id: orientationToggleButtonId(PING_TAB_ID), includeHidden: true }).click();
     assert.equal(h.find({ id: splitId, includeHidden: true }).get("orientation"), "horizontal");
+  } finally {
+    h.close();
+  }
+});
+
+test("the layout toggle is no wider than its own label -- a click past it doesn't flip the orientation", async () => {
+  const h = await boot({ width: 100, height: 30 });
+  try {
+    h.clickText("ping");
+    const splitId = responseSplitId(PING_TAB_ID);
+    const toggleRow = h.screenLines().findIndex((line) => line.includes("[ Layout: Stacked ]"));
+    assert.notEqual(toggleRow, -1, "expected the toggle's own row to paint \"[ Layout: Stacked ]\"");
+    const labelStart = h.screenLines()[toggleRow]!.indexOf("[ Layout: Stacked ]");
+    const labelEnd = labelStart + "[ Layout: Stacked ]".length - 1;
+
+    // Clicking a few columns past the label's own closing bracket, still on
+    // its row, must not hit the toggle at all -- if it did, the toggle's
+    // own clickable (and, on a real backend, painted) region would still
+    // reach past its label, the "full-width banner" this issue reported.
+    h.clickAt(labelEnd + 5, toggleRow);
+    assert.equal(h.find({ id: splitId }).get("orientation"), "horizontal", "a click past the label's own closing bracket flipped the orientation");
+
+    // Clicking inside the label itself still works.
+    h.clickAt(labelStart + 2, toggleRow);
+    assert.equal(h.find({ id: splitId }).get("orientation"), "vertical", "a click on the label itself didn't flip the orientation");
   } finally {
     h.close();
   }
@@ -244,5 +294,31 @@ test("closing the tab a settled request was sent from doesn't leave the status b
   } finally {
     h.close();
     await server.close();
+  }
+});
+
+test("switching to a different tab hides the previous tab's last-send status, not just the request it belongs to", async () => {
+  const h = await boot({ collection: twoRequestCollection(), width: 140, height: 30 });
+  try {
+    // "request a"'s `{{missing}}` is never defined (no environment at
+    // all), so `handleSend` settles it synchronously into "Error" -- no
+    // server, no `waitFor`, needed to see its final status.
+    h.clickText("request a");
+    h.find({ id: sendButtonId("tab:0") }).click();
+    assert.ok(h.find({ id: STATUS_BAR_ID }).textOf("right_segments").includes("Error"));
+
+    // Switching to "request b" -- a tab that never sent anything -- must
+    // hide "request a"'s stale status, not show its "Error" next to a
+    // request nobody just sent.
+    h.clickText("request b");
+    const rightText = h.find({ id: STATUS_BAR_ID }).textOf("right_segments");
+    assert.equal(rightText.includes("Sent"), false, `expected no last-send status on an untouched tab, got: ${rightText}`);
+
+    // Switching back shows it again -- it belongs to "request a", not
+    // gone for good.
+    h.clickText("request a");
+    assert.ok(h.find({ id: STATUS_BAR_ID }).textOf("right_segments").includes("Error"));
+  } finally {
+    h.close();
   }
 });
