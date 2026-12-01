@@ -281,6 +281,14 @@ export function renderSidebar(options: SidebarViewOptions): Node {
 
   const tree = Tree(flattened.map((f) => f.row), {
     id: SIDEBAR_TREE_ID,
+    // The first visible row, so the tree already has a current row to act
+    // on the moment real keyboard focus lands on it -- notably from the
+    // filter's own Down (`app.ts`'s `onEvent`): that queues `setFocus` on
+    // this tree but only takes effect once its own dispatch returns, so
+    // without this the very next Enter would have no row to activate.
+    // Doesn't fight a user's own in-tree Up/Down -- the engine moves its
+    // real current row from here on its own.
+    selectedPath: flattened[0]?.path,
     style: TREE_STYLE,
     onToggleExpand: (path: number[]) => options.onToggleExpand(path),
     onActivate: (path: number[]) => activate(path),
@@ -297,18 +305,6 @@ export function renderSidebar(options: SidebarViewOptions): Node {
     },
   });
 
-  /**
-   * Bruno's filter moves focus into the tree on Down; this one can't yet.
-   * Confirmed against a real key dispatch (no hand-made event): with this
-   * field focused, Down/Up never reach `onEvent`, or any other JS hook, at
-   * all -- not even wrapped as an unclaimed `Form` event the way Escape is
-   * (`app.ts`'s own `onEvent` relies on exactly that to clear the filter).
-   * A two-field `Form` shows the same thing from the inside: Down doesn't
-   * even move focus to the next field, let alone leave the form. Until
-   * quadraui's `Form`/`TextInputField` forwards an unclaimed arrow key the
-   * way it already does Escape, there is no event for application code to
-   * act on here.
-   */
   const filterForm = Form(
     [
       TextInputField("Filter", options.filterText, {
