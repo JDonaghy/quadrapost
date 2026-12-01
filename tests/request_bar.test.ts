@@ -154,6 +154,45 @@ test("the URL field keeps a usable width even at 100x30, where the method/Send/e
   }
 });
 
+test("the Send button and the environment picker stay fully inside the pane at both a narrow and a wide width", async () => {
+  // 55 is roughly this fixture's own floor for the sidebar to still show
+  // "ping" at all (narrower, and `clickText` below can't find it); 180
+  // matches `bootWide`'s own width. Neither end is this test's own point --
+  // `methodFormWidth`/`fixedItemWidthPx` (`request_bar.ts`) size these two
+  // (and the method dropdown between them) from `ctx`'s own real text
+  // measurement now, not a constant guess tuned by eye against one
+  // backend, so they paint at the same explicit width regardless of how
+  // much room `urlForm`'s own `1fr` share has left.
+  for (const width of [55, 180]) {
+    const h = await boot({ width, height: 24 });
+    try {
+      h.clickText("ping");
+
+      // `locateAll` only matches a label that painted on one contiguous
+      // line, in full -- a `Send`/`No Environment ▾` clipped at the pane's
+      // right edge wouldn't match at all, and its own reported centre
+      // column (`Harness.locateAll`'s own doc: "the centre cell of every
+      // place `text` painted") plus half its own length wouldn't fit before
+      // `width` either way. The testing harness (`@quadraui/node/testing`)
+      // exposes no lower-level widget rect of its own to assert on directly
+      // (see `renderEnvironmentPicker`'s own doc), so this is this test's
+      // own stand-in for "the rect lies fully inside the pane". `"[ Send
+      // ]"` (the button's own bracket chrome, confirmed against a running
+      // harness) is unique to the button -- plain `"Send"` also matches the
+      // response pane's own placeholder text.
+      const sendLabel = "[ Send ]";
+      const [sendCol] = h.locateAll(sendLabel)[0]!;
+      assert.ok(sendCol + sendLabel.length / 2 <= width, `Send painted centred at column ${sendCol}, past the ${width}-wide frame`);
+
+      const envLabel = "No Environment ▾";
+      const [envCol] = h.locateAll(envLabel)[0]!;
+      assert.ok(envCol + envLabel.length / 2 <= width, `the environment picker painted centred at column ${envCol}, past the ${width}-wide frame`);
+    } finally {
+      h.close();
+    }
+  }
+});
+
 test("the environment picker opens a list on click, and choosing an entry both selects it and clears the unresolved-variable warning", async () => {
   const h = await bootWide();
   try {

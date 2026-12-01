@@ -47,6 +47,7 @@
  */
 import { Button, Column, DropdownField, Form, List, Row, TextDisplay, TextInputField } from "@quadraui/node/app";
 import type { Node } from "@quadraui/node/app";
+import type { RenderCtx } from "@quadraui/node";
 import type { Color, StyledSpan, StyledText } from "@quadraui/node/wire";
 import {
   activeEnvironmentIndex,
@@ -117,13 +118,59 @@ const UNDEFINED_VAR_COLOR: Color = { r: 224, g: 108, b: 117, a: 255 };
 const VARIABLE_TOKEN = /\{\{\s*([^{}]+?)\s*\}\}/g;
 
 /**
- * The method dropdown's own fixed width, in portable pixels -- wide enough
- * for "OPTIONS", the longest choice. `size: "content"` measures a
- * `DropdownField` with `labelPosition: "Hidden"` as zero-width (confirmed
- * against a running harness), leaving it invisible in its `Row`; an
- * explicit size is this bar's workaround.
+ * One TUI cell's own portable-pixel width -- `SizeSpec`'s own doc (`@quadraui/node/app`): "a TUI cell is 8 px wide and 16 px tall, so `size: 32` is two rows of a `Column` on TUI". The only backend this bar's own width math (below) ever has to convert for: every pixel backend's `RenderCtx` already reports (and expects) real portable pixels directly.
  */
-const METHOD_FORM_WIDTH = 88;
+const TUI_CELL_WIDTH_PX = 8;
+
+/**
+ * `ctx.measureText(text)`'s own `[width, _]` (`RenderCtx`'s own doc, `@quadraui/node`'s top-level `index.d.ts`), turned into the portable pixels `SizeSpec`'s numeric `size` expects. A no-op on every pixel backend -- `ctx.cellGrid()` is `false` there, and its own native units already are portable pixels -- `* TUI_CELL_WIDTH_PX` on the cell-grid TUI backend, where the same measurement comes back in whole cells instead.
+ */
+function measuredWidthPx(ctx: RenderCtx, text: string): number {
+  const [width] = ctx.measureText(text, "chrome");
+  return ctx.cellGrid() ? width * TUI_CELL_WIDTH_PX : width;
+}
+
+/** {@link measuredWidthPx}'s own conversion, applied to `ctx.charWidth()` instead of a measured string. */
+function charWidthPx(ctx: RenderCtx): number {
+  return ctx.cellGrid() ? ctx.charWidth() * TUI_CELL_WIDTH_PX : ctx.charWidth();
+}
+
+/**
+ * Four of {@link charWidthPx}'s own real character widths -- generous chrome
+ * room (border, inner padding, an inline chevron/caret) for a fixed-width
+ * item sized from its own label text alone, below. A multiple of the live
+ * backend's own font metrics, rather than a constant pixel guess tuned by
+ * eye against one backend (the TUI's own bracket-and-space button chrome,
+ * `"[ Send ]"`, is exactly `"Send".length + 4` cells wide -- confirmed
+ * against a running harness -- so `4` reproduces that exactly there; a
+ * native backend's own real chrome gets the same proportional room instead
+ * of whatever that backend's chrome actually costs in real pixels, which
+ * `RenderCtx` exposes no per-widget-kind way to read).
+ */
+const CHROME_ALLOWANCE_CHARS = 4;
+
+/**
+ * A fixed-width request-bar item's own width, in portable pixels, from its
+ * own label text alone -- the method dropdown's widest choice, "Send", or
+ * the environment picker's own widest choice (see {@link
+ * renderEnvironmentPicker}) -- each backend's own real text measurement
+ * plus {@link CHROME_ALLOWANCE_CHARS}' own chrome room, instead of a single
+ * constant pixel guess that fit one backend's own chrome by coincidence
+ * (see this module's own doc for the native/TUI gap that guess produced).
+ */
+function fixedItemWidthPx(ctx: RenderCtx, label: string): number {
+  return measuredWidthPx(ctx, label) + CHROME_ALLOWANCE_CHARS * charWidthPx(ctx);
+}
+
+/** The longest of `choices` by character count -- this bar's own fixed-width items are sized from whichever choice is widest, not a fixed index. */
+function widest(choices: readonly string[]): string {
+  return choices.reduce((a, b) => (b.length > a.length ? b : a), "");
+}
+
+/** The method dropdown's own fixed width, in portable pixels -- {@link fixedItemWidthPx} applied to the widest of {@link HTTP_METHODS} ("OPTIONS"). `size: "content"` measures a `DropdownField` with `labelPosition: "Hidden"` as zero-width (confirmed against a running harness), leaving it invisible in its `Row`; an explicit size is this bar's workaround. */
+function methodFormWidth(ctx: RenderCtx): number {
+  return fixedItemWidthPx(ctx, widest(HTTP_METHODS));
+}
 
 /**
  * `url` as a `StyledText`: plain text outside `{{name}}` tokens, each token
@@ -197,15 +244,24 @@ export interface RequestBarCallbacks {
  * it -- a real `List`, not a hand-drawn stand-in, still "opens a list" the
  * way a native dropdown's `▾` promises, just not as an overlay. Reported
  * upstream.
+ *
+ * Sized explicitly from its own widest choice (via {@link fixedItemWidthPx}),
+ * not `"content"`: the closed button's own label changes with the active
+ * choice, so a `"content"` width would make this bar's own total width (and
+ * so the URL field's own free room) jump every time the choice changes;
+ * sizing both the closed button and the open `List` to the same explicit
+ * width -- wide enough for the widest choice either way -- keeps this bar's
+ * own width stable across both.
  */
-function renderEnvironmentPicker(tab: OpenTab, environments: readonly Environment[], envState: EnvState, callbacks: RequestBarCallbacks): Node {
+function renderEnvironmentPicker(tab: OpenTab, environments: readonly Environment[], envState: EnvState, ctx: RenderCtx, callbacks: RequestBarCallbacks): Node {
   const choices = environmentChoices(environments);
   const activeIdx = activeEnvironmentIndex(environments, envState.activeName);
+  const width = fixedItemWidthPx(ctx, `${widest(choices)} ▾`);
   if (!envState.pickerOpen) {
     return Button(`${choices[activeIdx]} ▾`, {
       id: envPickerButtonId(tab.id),
       onClick: () => callbacks.onEnvironmentPickerOpenChange(true),
-      size: "content",
+      size: width,
     });
   }
   return List(
@@ -217,7 +273,7 @@ function renderEnvironmentPicker(tab: OpenTab, environments: readonly Environmen
       hasFocus: true,
       onSelect: (selectedIdx) => callbacks.onEnvironmentChange(selectedIdx),
       onActivate: (selectedIdx) => callbacks.onEnvironmentChange(selectedIdx),
-      size: "content",
+      size: width,
     },
   );
 }
@@ -226,9 +282,15 @@ function renderEnvironmentPicker(tab: OpenTab, environments: readonly Environmen
  * Builds the active tab's request bar: method dropdown, URL field and Send
  * button in one row, plus the environment picker at the row's right end --
  * `urlForm`'s own `1fr` size claims every column `methodForm`/`sendButton`/
- * `envPicker` (each sized to their own natural `"content"` width) leave
- * free in that row, the same way Bruno's own URL field stretches between
- * its method dropdown and Send button. While any `{{var}}` token in the
+ * `envPicker` (each sized explicitly in portable pixels, from `ctx`'s own
+ * real text measurement -- see {@link fixedItemWidthPx}) leave free in that
+ * row, the same way Bruno's own URL field stretches between its method
+ * dropdown and Send button. Sizing those three from `ctx` rather than a
+ * constant pixel guess keeps them -- and so `urlForm`'s own free width --
+ * correct on whichever backend is actually painting this frame, not just
+ * the one the guess happened to fit; `urlForm`'s own `1fr` share is always
+ * the first (and only) one of the four to shrink once the row's own width
+ * can't fit every item's own natural size. While any `{{var}}` token in the
  * URL is undefined in the active environment, a warning line names it
  * right below the row. `tabs.ts`'s `renderTabs` uses this (via
  * `src/app.ts`'s `renderContent` callback) as the active tab's own
@@ -244,6 +306,7 @@ export function renderRequestBar(
   tab: OpenTab,
   environments: readonly Environment[],
   envState: EnvState,
+  ctx: RenderCtx,
   callbacks: RequestBarCallbacks,
 ): Node {
   const methodIndex = Math.max(0, HTTP_METHODS.indexOf(tab.method as (typeof HTTP_METHODS)[number]));
@@ -255,7 +318,7 @@ export function renderRequestBar(
         onChange: (selectedIdx) => callbacks.onMethodChange(tab.id, HTTP_METHODS[selectedIdx] ?? tab.method),
       }),
     ],
-    { id: methodFormId(tab.id), size: METHOD_FORM_WIDTH },
+    { id: methodFormId(tab.id), size: methodFormWidth(ctx) },
   );
 
   const urlForm = Form(
@@ -273,10 +336,10 @@ export function renderRequestBar(
   const sendButton = Button("Send", {
     id: sendButtonId(tab.id),
     onClick: () => callbacks.onSend(tab.id),
-    size: "content",
+    size: fixedItemWidthPx(ctx, "Send"),
   });
 
-  const envPicker = renderEnvironmentPicker(tab, environments, envState, callbacks);
+  const envPicker = renderEnvironmentPicker(tab, environments, envState, ctx, callbacks);
 
   const bar = Row([methodForm, urlForm, sendButton, envPicker], { size: "content" });
 

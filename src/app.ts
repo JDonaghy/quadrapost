@@ -1,5 +1,6 @@
 import { App, Column, SidebarPanel, Split } from "@quadraui/node/app";
 import type { Renderable } from "@quadraui/node/app";
+import type { RenderCtx } from "@quadraui/node";
 import type { Point } from "@quadraui/node/wire";
 import { applyJsonEditorKey, contentFieldId, offsetToEditorPos, scrollToKeepLineVisible } from "./body_editor.ts";
 import { autoSelectedEnvironmentIndex, setActiveEnvironmentByIndex, unresolvedVariableNames, unresolvedVariablesMessage } from "./env.ts";
@@ -246,7 +247,7 @@ export function createApp(options: CreateAppOptions): App {
     setTabUrl(state.tabs, tab.id, urlWithParams(tab.url, params));
   }
 
-  function view(): Renderable {
+  function view(ctx: RenderCtx): Renderable {
     const sidebarContent = renderSidebar({
       items: state.collection.items,
       filterText: state.sidebar.filterText,
@@ -270,7 +271,7 @@ export function createApp(options: CreateAppOptions): App {
       onActivate: (id) => activateTab(state.tabs, id),
       onClose: (id) => closeTabAndPane(id),
       renderContent: (tab) => {
-        const requestBar = renderRequestBar(tab, state.collection.environments, state.env, {
+        const requestBar = renderRequestBar(tab, state.collection.environments, state.env, ctx, {
           onMethodChange: (id, method) => setTabMethod(state.tabs, id, method),
           onUrlChange: (id, value) => handleUrlChange(id, value),
           onSend: (id) => handleSend(id),
