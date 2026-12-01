@@ -1,10 +1,15 @@
 /**
  * An editable key/value table: Params, Headers and (for the form-url-encoded
  * body mode) `body_editor.ts`'s own fields, all the same shape. Bruno paints
- * these as a literal grid -- an enabled checkbox, key and value side by side
- * as one column each -- and `@quadraui/node/app`'s `CellGrid` is the real
- * widget for exactly that: a spreadsheet of cells with Tab/Shift+Tab
- * navigation and inline single-line edits built into the engine itself.
+ * these as a literal grid -- an enabled checkbox, name, value and
+ * description side by side as one column each, headed Name/Value/
+ * Description -- and `@quadraui/node/app`'s `CellGrid` is the real widget
+ * for exactly that: a spreadsheet of cells with Tab/Shift+Tab navigation and
+ * inline single-line edits built into the engine itself. `colLabels` paints
+ * those three header words in place of the engine's own default column-
+ * letter strip (the enabled column gets a blank label, same as Bruno's own
+ * unlabelled checkbox column), and `showRowHeaders: false` drops the row-
+ * number gutter Bruno's own table has none of either.
  *
  * `CellGrid`'s own cursor, selection, scroll and in-progress edit are *app*
  * state -- the widget reports what a navigate/edit gesture did through its
@@ -33,14 +38,14 @@
  *
  * A trailing always-present empty row is this table's own "new row"
  * affordance, same as before `CellGrid`: committing non-empty text into its
- * key or value promotes it into a real row and a fresh empty one takes its
- * place. Deleting a row is still its own `Button`, one per real row (never
- * the trailing one) -- `CellGrid`'s own event set has no per-cell "activate"
- * distinct from navigating into it, so a row action needs a widget outside
- * the grid regardless; a standalone {@link Button} column alongside it,
- * each row's own height, is the nearest honest one.
+ * key, value or description promotes it into a real row and a fresh empty
+ * one takes its place. Deleting a row is still its own `Button`, one per
+ * real row (never the trailing one) -- `CellGrid`'s own event set has no
+ * per-cell "activate" distinct from navigating into it, so a row action
+ * needs a widget outside the grid regardless; a standalone {@link Button}
+ * column alongside it, each row's own height, is the nearest honest one.
  */
-import { Button, CellGrid, Column, Row } from "@quadraui/node/app";
+import { Button, CellGrid, Column, Row, Text } from "@quadraui/node/app";
 import type { CellPos, Node } from "@quadraui/node/app";
 import type { CellEditState } from "@quadraui/node/wire";
 import type { KeyValuePair } from "./model.ts";
@@ -50,10 +55,25 @@ const ROW_HEIGHT_PX = 16;
 
 const EMPTY_ROW: KeyValuePair = { name: "", value: "", enabled: true };
 
-/** This table's three columns, in sheet order. */
+/** This table's four columns, in sheet order. */
 export const KV_COL_ENABLED = 0;
 export const KV_COL_KEY = 1;
 export const KV_COL_VALUE = 2;
+export const KV_COL_DESCRIPTION = 3;
+
+/**
+ * This table's own column headers, keyed by the `KV_COL_*` constants above
+ * -- Bruno's own Name/Value/Description, painted through `CellGrid`'s
+ * `colLabels` in place of the engine's default column-letter strip. The
+ * enabled column's own label is blank: Bruno paints no header text over its
+ * checkbox column either.
+ */
+const COL_LABELS: Record<number, string> = {
+  [KV_COL_ENABLED]: "",
+  [KV_COL_KEY]: "Name",
+  [KV_COL_VALUE]: "Value",
+  [KV_COL_DESCRIPTION]: "Description",
+};
 
 export function kvGridId(idPrefix: string): string {
   return `${idPrefix}:grid`;
@@ -102,6 +122,13 @@ export interface KvTableOptions {
    * table -- out of this behaviour's scope today -- needn't supply it.
    */
   onBlurRequested?: () => void;
+  /**
+   * A heading painted above the table, as a `TextDisplay` -- Bruno's own
+   * "Query" label above its Params table. `request_pane.ts` supplies it only
+   * for Params; Headers and `body_editor.ts`'s own form-url-encoded fields
+   * table get none, same as Bruno's own UI.
+   */
+  title?: string;
 }
 
 function rowAt(rows: readonly KeyValuePair[], index: number): KeyValuePair {
@@ -112,8 +139,8 @@ function replaceRow(rows: readonly KeyValuePair[], index: number, row: KeyValueP
   if (index < rows.length) {
     return rows.map((existing, i) => (i === index ? row : existing));
   }
-  // `index === rows.length`: the trailing empty row -- promote it into a real row only once it holds something.
-  if (row.name === "" && row.value === "") {
+  // `index === rows.length`: the trailing empty row -- promote it into a real row only once it holds something, in any of its three editable columns.
+  if (row.name === "" && row.value === "" && (row.description ?? "") === "") {
     return [...rows];
   }
   return [...rows, row];
@@ -129,12 +156,13 @@ function enabledCellText(enabled: boolean): string {
 
 /**
  * Builds one editable key/value table: a `CellGrid` of `rows` plus a
- * trailing empty row (enabled/key/value columns), with one delete `Button`
- * per real row alongside it.
+ * trailing empty row (enabled/key/value/description columns), with one
+ * delete `Button` per real row alongside it, and -- when `options.title` is
+ * given -- a `TextDisplay` heading painted above both.
  */
 export function renderKvTable(rows: readonly KeyValuePair[], options: KvTableOptions): Node {
   const allRows = [...rows, EMPTY_ROW];
-  const cells = allRows.map((row) => [enabledCellText(row.enabled), row.name, row.value]);
+  const cells = allRows.map((row) => [enabledCellText(row.enabled), row.name, row.value, row.description ?? ""]);
 
   // A single key press during an edit can make the engine dispatch two
   // events back to back -- `Navigated` then `CellEditCommitted` -- with no
@@ -153,8 +181,11 @@ export function renderKvTable(rows: readonly KeyValuePair[], options: KvTableOpt
   const grid = CellGrid(cells, {
     id: kvGridId(options.idPrefix),
     rowCount: allRows.length,
-    colCount: 3,
+    colCount: 4,
     colWidths: { [KV_COL_ENABLED]: 5 },
+    colLabels: COL_LABELS,
+    showColHeaders: true,
+    showRowHeaders: false,
     columnSeparators: true,
     cursor: current.cursor,
     selectionAnchor: current.selectionAnchor,
@@ -184,6 +215,8 @@ export function renderKvTable(rows: readonly KeyValuePair[], options: KvTableOpt
         options.onChange(replaceRow(rows, row, { ...rowAt(rows, row), name: text }));
       } else if (col === KV_COL_VALUE) {
         options.onChange(replaceRow(rows, row, { ...rowAt(rows, row), value: text }));
+      } else if (col === KV_COL_DESCRIPTION) {
+        options.onChange(replaceRow(rows, row, { ...rowAt(rows, row), description: text }));
       }
       setGridState({ editing: null });
     },
@@ -193,24 +226,34 @@ export function renderKvTable(rows: readonly KeyValuePair[], options: KvTableOpt
     },
   });
 
-  if (rows.length === 0) {
-    return grid;
+  const table: Node =
+    rows.length === 0
+      ? grid
+      : Row(
+          [
+            grid,
+            Column(
+              rows.map((row, index) =>
+                // `Widget.click()` (`@quadraui/node/testing`) clicks a button by
+                // finding its own label text on the rendered frame, not by its own
+                // id's own painted position (confirmed against a running harness)
+                // -- so every row's delete button needs a label distinct from its
+                // siblings', not just a distinct id, or the first "Delete" on
+                // screen is the one that is ever actually clicked.
+                Button(row.name === "" ? "Delete" : `Delete ${row.name}`, {
+                  id: kvDeleteButtonId(options.idPrefix, index),
+                  size: ROW_HEIGHT_PX,
+                  onClick: () => options.onChange(deleteRowAt(rows, index)),
+                }),
+              ),
+              { size: "content" },
+            ),
+          ],
+          { size: "1fr" },
+        );
+
+  if (options.title === undefined) {
+    return table;
   }
-  const deleteButtons = Column(
-    rows.map((row, index) =>
-      // `Widget.click()` (`@quadraui/node/testing`) clicks a button by
-      // finding its own label text on the rendered frame, not by its id's
-      // own painted position (confirmed against a running harness) -- so
-      // every row's delete button needs a label distinct from its
-      // siblings', not just a distinct id, or the first "Delete" on
-      // screen is the one that is ever actually clicked.
-      Button(row.name === "" ? "Delete" : `Delete ${row.name}`, {
-        id: kvDeleteButtonId(options.idPrefix, index),
-        size: ROW_HEIGHT_PX,
-        onClick: () => options.onChange(deleteRowAt(rows, index)),
-      }),
-    ),
-    { size: "content" },
-  );
-  return Row([grid, deleteButtons]);
+  return Column([Text(options.title, { size: "content" }), table], { size: "1fr" });
 }

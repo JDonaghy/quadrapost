@@ -4,6 +4,7 @@ import { App } from "@quadraui/node/app";
 import { harness } from "@quadraui/node/testing";
 import type { Harness } from "@quadraui/node/testing";
 import {
+  KV_COL_DESCRIPTION,
   KV_COL_ENABLED,
   KV_COL_KEY,
   KV_COL_VALUE,
@@ -27,7 +28,10 @@ const GRID_ID = kvGridId(PREFIX);
  * never runs during this same construction, the same forward-reference
  * safety `src/app.ts`'s own `appInstance` relies on.
  */
-function boot(initialRows: KeyValuePair[]): { h: Harness; rows: () => KeyValuePair[]; gridState: () => KvGridState } {
+function boot(
+  initialRows: KeyValuePair[],
+  options: { title?: string } = {},
+): { h: Harness; rows: () => KeyValuePair[]; gridState: () => KvGridState } {
   let rows = initialRows;
   let gridState = createKvGridState();
   const app = new App(80, 24, {
@@ -44,6 +48,7 @@ function boot(initialRows: KeyValuePair[]): { h: Harness; rows: () => KeyValuePa
         onBlurRequested: () => {
           app.actions.setFocus("");
         },
+        title: options.title,
       }),
     onEvent: () => {},
   });
@@ -194,11 +199,10 @@ test("clicking a cell, typing and pressing Tab commits the edit and advances the
     h.press("Tab");
 
     assert.deepEqual(rows(), [{ name: "limit", value: "5", enabled: true }]);
-    // Tab from the last column of the only real row wraps to the enabled
-    // column of the trailing empty row -- if the stale snapshot bug were
-    // back, this would instead read back [0, KV_COL_VALUE], the cell Tab
-    // was pressed from.
-    assert.deepEqual(h.find({ id: GRID_ID }).get("cursor"), [1, KV_COL_ENABLED]);
+    // Tab from the value column advances to the description column of the
+    // same row -- if the stale snapshot bug were back, this would instead
+    // read back [0, KV_COL_VALUE], the cell Tab was pressed from.
+    assert.deepEqual(h.find({ id: GRID_ID }).get("cursor"), [0, KV_COL_DESCRIPTION]);
   } finally {
     h.close();
   }
@@ -234,6 +238,84 @@ test("every row (and the trailing empty one) is a row of the same grid, by id", 
   try {
     const cells = cellsOf(h);
     assert.equal(cells.length, 2); // 1 real row + the trailing empty one
+  } finally {
+    h.close();
+  }
+});
+
+// --- black-box: header row, row-number gutter and the description column ---
+
+test("the header row reads Name/Value/Description, blank over the enabled column -- no A/B/C letters", () => {
+  const { h } = boot([{ name: "Accept", value: "application/json", enabled: true }]);
+  try {
+    const grid = h.find({ id: GRID_ID });
+    assert.deepEqual(grid.get("col_labels"), {
+      [KV_COL_ENABLED]: "",
+      [KV_COL_KEY]: "Name",
+      [KV_COL_VALUE]: "Value",
+      [KV_COL_DESCRIPTION]: "Description",
+    });
+    assert.ok(h.contains("Name"));
+    assert.ok(h.contains("Value"));
+    assert.ok(h.contains("Description"));
+
+    // The header line itself: no stray "A"/"B"/"C" column letter, and no
+    // "1" row number ahead of the first real row's own cells.
+    const lines = h.screenLines();
+    const headerLine = lines.find((line) => line.includes("Name"));
+    assert.ok(headerLine !== undefined);
+    assert.ok(!/(^|\s)A(\s|$)/.test(headerLine!));
+    const dataLine = lines.find((line) => line.includes("Accept"));
+    assert.ok(dataLine !== undefined);
+    assert.ok(!/(^|\s)1(\s|$)/.test(dataLine!));
+  } finally {
+    h.close();
+  }
+});
+
+test("the row-number gutter is off", () => {
+  const { h } = boot([{ name: "Accept", value: "application/json", enabled: true }]);
+  try {
+    const grid = h.find({ id: GRID_ID });
+    assert.equal(grid.get("show_row_headers"), false);
+  } finally {
+    h.close();
+  }
+});
+
+test("an optional title paints a heading above the table", () => {
+  const { h } = boot([{ name: "q", value: "bruno", enabled: true }], { title: "Query" });
+  try {
+    assert.ok(h.contains("Query"));
+  } finally {
+    h.close();
+  }
+});
+
+test("no title means no heading", () => {
+  const { h } = boot([{ name: "q", value: "bruno", enabled: true }]);
+  try {
+    assert.ok(!h.contains("Query"));
+  } finally {
+    h.close();
+  }
+});
+
+test("typing into the trailing empty row's description promotes it into a real row", () => {
+  const { h, rows } = boot([]);
+  try {
+    commitCell(h, 0, KV_COL_DESCRIPTION, "a note");
+    assert.deepEqual(rows(), [{ name: "", value: "", enabled: true, description: "a note" }]);
+  } finally {
+    h.close();
+  }
+});
+
+test("the grid paints a row's own description cell", () => {
+  const { h } = boot([{ name: "Accept", value: "application/json", enabled: true, description: "expected type" }]);
+  try {
+    const cells = cellsOf(h);
+    assert.equal(cells[0]![KV_COL_DESCRIPTION]!.text, "expected type");
   } finally {
     h.close();
   }

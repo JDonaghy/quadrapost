@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { boot } from "./harness.ts";
 import { bodyIdPrefix, headersIdPrefix, paramsIdPrefix, subTabsId } from "../src/request_pane.ts";
 import { modeSelectId, contentFieldId, bodyFieldsIdPrefix } from "../src/body_editor.ts";
-import { KV_COL_ENABLED, KV_COL_KEY, KV_COL_VALUE, kvDeleteButtonId, kvGridId } from "../src/kv_table.ts";
+import { KV_COL_DESCRIPTION, KV_COL_ENABLED, KV_COL_KEY, KV_COL_VALUE, kvDeleteButtonId, kvGridId } from "../src/kv_table.ts";
 import { urlFormId } from "../src/request_bar.ts";
 
 // "local/params and headers": params [q=bruno(enabled), limit=10(disabled)],
@@ -63,11 +63,23 @@ function openSubTab(h: Awaited<ReturnType<typeof boot>>, tabId: string, kind: ke
 
 // --- black-box: Params/Headers grids, URL<->Params sync, Body mode, count badges ---
 
-test("the Params/Headers/Body/Auth sub-tabs show their own count badges", async () => {
+test("the Params/Headers/Body/Auth sub-tabs show their own count badges, counting only enabled rows", async () => {
   const h = await bootWide();
   try {
     openParamsAndHeaders(h);
-    assert.deepEqual(tabTitles(h, PARAMS_HEADERS_TAB_ID), ["Params 2", "Body", "Headers 2", "Auth"]);
+    // The fixture holds one enabled and one disabled param/header each
+    // ("q"/"limit", "Accept"/"X-Debug") -- the badge counts "q" and "Accept" alone.
+    assert.deepEqual(tabTitles(h, PARAMS_HEADERS_TAB_ID), ["Params 1", "Body", "Headers 1", "Auth"]);
+  } finally {
+    h.close();
+  }
+});
+
+test("a request with no params/headers shows the bare sub-tab name, never a 0 badge", async () => {
+  const h = await bootWide();
+  try {
+    h.clickText("ping");
+    assert.deepEqual(tabTitles(h, "tab:3"), ["Params", "Body", "Headers", "Auth"]);
   } finally {
     h.close();
   }
@@ -98,10 +110,12 @@ test("adding and deleting a param updates its own count badge", async () => {
 
     commitCell(h, paramsGrid, 2, KV_COL_KEY, "sort"); // the trailing empty row
     commitCell(h, paramsGrid, 2, KV_COL_VALUE, "asc");
-    assert.deepEqual(tabTitles(h, PARAMS_HEADERS_TAB_ID), ["Params 3", "Body", "Headers 2", "Auth"]);
+    // "q" was already enabled; the new "sort" row is enabled by default -- 2 enabled params now.
+    assert.deepEqual(tabTitles(h, PARAMS_HEADERS_TAB_ID), ["Params 2", "Body", "Headers 1", "Auth"]);
 
+    // "limit" was disabled already, so deleting it doesn't move the badge.
     h.find({ id: kvDeleteButtonId(paramsIdPrefix(PARAMS_HEADERS_TAB_ID), 1) }).click(); // "limit"
-    assert.deepEqual(tabTitles(h, PARAMS_HEADERS_TAB_ID), ["Params 2", "Body", "Headers 2", "Auth"]);
+    assert.deepEqual(tabTitles(h, PARAMS_HEADERS_TAB_ID), ["Params 2", "Body", "Headers 1", "Auth"]);
   } finally {
     h.close();
   }
@@ -124,7 +138,8 @@ test("editing Params rewrites the URL, and editing the URL updates Params", asyn
     // Editing the URL: appending "&extra=val" adds a param; "limit" (disabled, and no longer mentioned in the URL at all) survives untouched.
     h.find({ id: urlFormId(PARAMS_HEADERS_TAB_ID) }).focus();
     h.type("&extra=val");
-    assert.deepEqual(tabTitles(h, PARAMS_HEADERS_TAB_ID), ["Params 3", "Body", "Headers 2", "Auth"]);
+    // "q" and "extra" are enabled, "limit" stays disabled -- 2 enabled params.
+    assert.deepEqual(tabTitles(h, PARAMS_HEADERS_TAB_ID), ["Params 2", "Body", "Headers 1", "Auth"]);
     const cells = gridCells(h, paramsGrid);
     assert.equal(cells[0]![KV_COL_ENABLED]!.text, "[x]");
     assert.equal(cells[0]![KV_COL_KEY]!.text, "q");
@@ -276,9 +291,61 @@ test("clicking a param's value, typing and pressing Tab commits the value and la
     // If `setGridState` merged this patch into the stale render-time
     // snapshot instead of the latest state, this would read back
     // [0, KV_COL_VALUE] -- the cell Tab was pressed from -- instead of
-    // wrapping to the next row's enabled column.
-    assert.deepEqual(h.find({ id: paramsGrid }).get("cursor"), [1, KV_COL_ENABLED]);
+    // advancing to the same row's description column.
+    assert.deepEqual(h.find({ id: paramsGrid }).get("cursor"), [0, KV_COL_DESCRIPTION]);
     assert.equal(gridCells(h, paramsGrid)[0]![KV_COL_VALUE]!.text, "X");
+  } finally {
+    h.close();
+  }
+});
+
+// --- black-box: "Query" heading, Name/Value/Description headers, loaded descriptions ---
+
+test("a Query heading paints above the Params table, but not above Headers", async () => {
+  const h = await bootWide();
+  try {
+    openParamsAndHeaders(h);
+    assert.ok(h.contains("Query"));
+
+    openSubTab(h, PARAMS_HEADERS_TAB_ID, "headers");
+    assert.ok(!h.contains("Query"));
+  } finally {
+    h.close();
+  }
+});
+
+test("both the Params and Headers tables paint Name/Value/Description column headers", async () => {
+  const h = await bootWide();
+  try {
+    openParamsAndHeaders(h);
+    const paramsGrid = h.find({ id: kvGridId(paramsIdPrefix(PARAMS_HEADERS_TAB_ID)) });
+    assert.deepEqual(paramsGrid.get("col_labels"), { 0: "", 1: "Name", 2: "Value", 3: "Description" });
+    assert.equal(paramsGrid.get("show_row_headers"), false);
+
+    openSubTab(h, PARAMS_HEADERS_TAB_ID, "headers");
+    const headersGrid = h.find({ id: kvGridId(headersIdPrefix(PARAMS_HEADERS_TAB_ID)) });
+    assert.deepEqual(headersGrid.get("col_labels"), { 0: "", 1: "Name", 2: "Value", 3: "Description" });
+    assert.equal(headersGrid.get("show_row_headers"), false);
+  } finally {
+    h.close();
+  }
+});
+
+test("a param/header loaded from its own .bru file shows its description, and typing into the empty row's description creates a row", async () => {
+  const h = await bootWide();
+  try {
+    openParamsAndHeaders(h);
+    const paramsGrid = kvGridId(paramsIdPrefix(PARAMS_HEADERS_TAB_ID));
+    // The fixture's own "q" param carries `@description('the search query')`.
+    assert.equal(gridCells(h, paramsGrid)[0]![KV_COL_DESCRIPTION]!.text, "the search query");
+
+    // Typing only into the trailing empty row's description still promotes it into a real row.
+    commitCell(h, paramsGrid, 2, KV_COL_DESCRIPTION, "a new note");
+    const cells = gridCells(h, paramsGrid);
+    assert.equal(cells[2]![KV_COL_KEY]!.text, "");
+    assert.equal(cells[2]![KV_COL_DESCRIPTION]!.text, "a new note");
+    // A fresh trailing empty row exists again, one slot further along.
+    assert.equal(cells[3]![KV_COL_DESCRIPTION]!.text, "");
   } finally {
     h.close();
   }

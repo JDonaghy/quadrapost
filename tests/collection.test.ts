@@ -84,11 +84,11 @@ test("enabled and disabled params and headers both show up, with their enabled f
   const req = request(local.items, "params and headers");
 
   assert.deepEqual(req.params, [
-    { name: "q", value: "bruno", enabled: true },
+    { name: "q", value: "bruno", enabled: true, description: "the search query" },
     { name: "limit", value: "10", enabled: false },
   ]);
   assert.deepEqual(req.headers, [
-    { name: "Accept", value: "application/json", enabled: true },
+    { name: "Accept", value: "application/json", enabled: true, description: "expected response content type" },
     { name: "X-Debug", value: "1", enabled: false },
   ]);
 });
