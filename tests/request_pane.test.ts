@@ -153,6 +153,25 @@ test("editing Params rewrites the URL, and editing the URL updates Params", asyn
   }
 });
 
+test("editing the URL keeps an enabled param's own Description, loaded from the fixture's @description annotation", async () => {
+  const h = await bootWide();
+  try {
+    openParamsAndHeaders(h);
+    const paramsGrid = kvGridId(paramsIdPrefix(PARAMS_HEADERS_TAB_ID));
+    assert.equal(gridCells(h, paramsGrid)[0]![KV_COL_DESCRIPTION]!.text, "the search query");
+
+    // Typing in the URL field rebuilds "q" from the URL's own query string,
+    // which carries no description of its own -- the row's existing
+    // description must survive the round trip rather than being dropped.
+    h.find({ id: urlFormId(PARAMS_HEADERS_TAB_ID) }).focus();
+    h.type("X");
+    assert.equal(urlFieldValue(h, PARAMS_HEADERS_TAB_ID), "{{host}}/search?q=bruno&limit=10X");
+    assert.equal(gridCells(h, paramsGrid)[0]![KV_COL_DESCRIPTION]!.text, "the search query");
+  } finally {
+    h.close();
+  }
+});
+
 test("Ctrl+W drops a closed tab's own Params edits, so reopening the request starts fresh from it", async () => {
   const h = await bootWide();
   try {

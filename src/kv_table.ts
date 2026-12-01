@@ -139,7 +139,9 @@ function replaceRow(rows: readonly KeyValuePair[], index: number, row: KeyValueP
   if (index < rows.length) {
     return rows.map((existing, i) => (i === index ? row : existing));
   }
-  // `index === rows.length`: the trailing empty row -- promote it into a real row only once it holds something, in any of its three editable columns.
+  // `index === rows.length`: the trailing empty row -- promote it into a
+  // real row only once it holds something, in any of its three editable
+  // columns.
   if (row.name === "" && row.value === "" && (row.description ?? "") === "") {
     return [...rows];
   }
