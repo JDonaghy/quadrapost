@@ -95,11 +95,11 @@ export function sendButtonId(tabId: string): string {
  * active (`Tabs`/`Tab` holds every tab's content, not just the shown
  * one's), so a single shared id across them collides as a duplicate leaf.
  *
- * {@link envPickerButtonId} names the picker's collapsed button (showing
- * the active choice plus its own `▾`); {@link envPickerListId} names the
- * real `List` of every choice it opens into on click, replacing the
- * button in place -- see {@link renderRequestBar}'s own doc for why an
- * in-place `List` stands in for a floating dropdown here.
+ * {@link envPickerButtonId} names the picker's button (showing the active
+ * choice plus its own `▾`); {@link envPickerListId} names the real `List`
+ * of every choice that drops down below it on click -- see {@link
+ * renderEnvironmentPickerList}'s own doc for why it pushes the request
+ * pane down rather than floating over it.
  */
 export function envPickerButtonId(tabId: string): string {
   return `${tabId}:env-picker-button`;
@@ -126,6 +126,9 @@ const VARIABLE_TOKEN = /\{\{\s*([^{}]+?)\s*\}\}/g;
  * directly.
  */
 const TUI_CELL_WIDTH_PX = 8;
+
+/** One TUI cell's own portable-pixel height -- `SizeSpec`'s own doc: "a TUI cell is 8 px wide and 16 px tall". */
+const TUI_CELL_HEIGHT_PX = 16;
 
 /**
  * `ctx.measureText(text)`'s own `[width, _]` (`RenderCtx`'s own doc,
@@ -174,7 +177,7 @@ const CHROME_ALLOWANCE_CHARS = 4;
  * A fixed-width request-bar item's own width, in portable pixels, from its
  * own label text alone -- the method dropdown's widest choice, "Send", or
  * the environment picker's own widest choice (see {@link
- * renderEnvironmentPicker}) -- each backend's own real text measurement
+ * envPickerWidthPx}) -- each backend's own real text measurement
  * plus {@link CHROME_ALLOWANCE_CHARS}' own chrome room, instead of a single
  * constant pixel guess that fit one backend's own chrome by coincidence
  * (see this module's own doc for the native/TUI gap that guess produced).
@@ -213,6 +216,31 @@ function widest(ctx: RenderCtx, choices: readonly string[]): string {
     }
   }
   return widestChoice;
+}
+
+/**
+ * One text row's own height, in portable pixels -- `ctx.lineHeight()`
+ * turned into the units `SizeSpec`'s numeric `size` expects, the vertical
+ * counterpart of {@link charWidthPx}: a TUI row is 16 portable pixels
+ * (`SizeSpec`'s own doc), a pixel backend's own line height already is.
+ */
+function lineHeightPx(ctx: RenderCtx): number {
+  return ctx.cellGrid() ? ctx.lineHeight() * TUI_CELL_HEIGHT_PX : ctx.lineHeight();
+}
+
+/**
+ * The open environment picker's own height, in portable pixels: one row per
+ * choice plus one row each for its top and bottom border, rounded up to a
+ * whole pixel. Explicit rather than `"content"`: inside a `Tab`, a
+ * `"content"`-sized `List` is measured shorter than its own items (a real
+ * terminal painted only "No Environment", every real environment clipped
+ * out of sight below it), and a `"content"`-sized `Column` holding a
+ * fixed-size child under-measures that child the same way -- so only a
+ * fixed height, in a stack that isn't itself `"content"`-sized, keeps every
+ * choice on screen.
+ */
+export function envPickerListHeightPx(ctx: RenderCtx, choiceCount: number): number {
+  return Math.ceil((choiceCount + 2) * lineHeightPx(ctx));
 }
 
 /** The method dropdown's own fixed width, in portable pixels -- {@link fixedItemWidthPx} applied to the widest (by measured width) of {@link HTTP_METHODS}. `size: "content"` measures a `DropdownField` with `labelPosition: "Hidden"` as zero-width (confirmed against a running harness), leaving it invisible in its `Row`; an explicit size is this bar's workaround. */
@@ -273,57 +301,78 @@ export interface RequestBarCallbacks {
 }
 
 /**
- * The environment picker's own collapsed button when closed, or the real
- * `List` of every choice (`environmentChoices`) it opens into on click.
- *
- * A floating dropdown anchored right under the button -- matching its own
- * `▾` the way a native combo box would -- isn't buildable from this layer:
- * every overlay kind `showOverlay` offers that positions itself against a
- * point (`"context_menu"`, `"completions"`, `"rich_text_popup"`) needs that
- * point handed in by the caller, and `Button`'s own `onClick` (unlike
- * `Tree`/`List`/`Table`'s `onContextMenu(idx, position)`) carries no
- * position at all -- confirmed against a running harness: the engine
- * resolves a button press straight to `ButtonActivated`, with no raw
- * `MouseDown` position ever reaching app code first. Nor is a widget's own
- * painted rect readable from a handler -- `RenderCtx` (`@quadraui/node`)
- * exposes text measurement and theme/style tokens, not layout geometry,
- * and nothing else here does either. So this list opens in place instead,
- * right where the button was, rather than floating over whatever's below
- * it -- a real `List`, not a hand-drawn stand-in, still "opens a list" the
- * way a native dropdown's `▾` promises, just not as an overlay. Reported
- * upstream.
+ * The environment picker's own button, always in the bar -- the active
+ * choice plus its own `▾`. Clicking it toggles {@link
+ * renderEnvironmentPickerList}'s list of every choice open or closed.
  *
  * Sized explicitly from its own widest choice (via {@link fixedItemWidthPx}),
- * not `"content"`: the closed button's own label changes with the active
- * choice, so a `"content"` width would make this bar's own total width (and
- * so the URL field's own free room) jump every time the choice changes;
- * sizing both the closed button and the open `List` to the same explicit
- * width -- wide enough for the widest choice either way -- keeps this bar's
- * own width stable across both.
+ * not `"content"`: its label changes with the active choice, so a
+ * `"content"` width would make this bar's own total width (and so the URL
+ * field's own free room) jump every time the choice changes.
  */
-function renderEnvironmentPicker(tab: OpenTab, environments: readonly Environment[], envState: EnvState, ctx: RenderCtx, callbacks: RequestBarCallbacks): Node {
+function renderEnvironmentButton(tab: OpenTab, environments: readonly Environment[], envState: EnvState, ctx: RenderCtx, callbacks: RequestBarCallbacks): Node {
   const choices = environmentChoices(environments);
   const activeIdx = activeEnvironmentIndex(environments, envState.activeName);
-  const width = fixedItemWidthPx(ctx, `${widest(ctx, choices)} ▾`);
+  return Button(`${choices[activeIdx]} ▾`, {
+    id: envPickerButtonId(tab.id),
+    onClick: () => callbacks.onEnvironmentPickerOpenChange(!envState.pickerOpen),
+    size: envPickerWidthPx(ctx, choices),
+  });
+}
+
+/** The picker's button and its open list share one width: {@link fixedItemWidthPx} of the widest choice plus its `▾`. */
+function envPickerWidthPx(ctx: RenderCtx, choices: readonly string[]): number {
+  return fixedItemWidthPx(ctx, `${widest(ctx, choices)} ▾`);
+}
+
+/**
+ * The open picker -- `null` while it's closed: a real `List` of every
+ * choice (`environmentChoices`), in a row of its own right-aligned under the
+ * picker's own button (same width, both the last item of their own row),
+ * the way Bruno's own environment dropdown drops down under its trigger.
+ * `src/app.ts` stacks it straight into the tab's own `Column`, between
+ * {@link renderRequestBar}'s `Column` and the request|response `Split`.
+ *
+ * A floating dropdown over whatever's below isn't buildable from this
+ * layer: every overlay kind `showOverlay` offers that positions itself
+ * against a point (`"context_menu"`, `"completions"`, `"rich_text_popup"`)
+ * needs that point handed in by the caller, and `Button`'s own `onClick`
+ * (unlike `Tree`/`List`/`Table`'s `onContextMenu(idx, position)`) carries no
+ * position at all, nor does `RenderCtx` expose a widget's painted rect. So
+ * the list pushes the request pane down while open instead of overlaying
+ * it. Reported upstream.
+ *
+ * Not inside {@link renderRequestBar}'s own `"content"`-sized `Column`
+ * (nor its `Row`): see {@link envPickerListHeightPx} for the measuring gap
+ * that clipped every choice but the first there. This row's own height is
+ * pinned instead, and it sits directly in the tab's `Column`, where a
+ * fixed size is honoured as given.
+ */
+export function renderEnvironmentPickerList(
+  tab: OpenTab,
+  environments: readonly Environment[],
+  envState: EnvState,
+  ctx: RenderCtx,
+  callbacks: RequestBarCallbacks,
+): Node | null {
   if (!envState.pickerOpen) {
-    return Button(`${choices[activeIdx]} ▾`, {
-      id: envPickerButtonId(tab.id),
-      onClick: () => callbacks.onEnvironmentPickerOpenChange(true),
-      size: width,
-    });
+    return null;
   }
-  return List(
+  const choices = environmentChoices(environments);
+  const list = List(
     choices.map((choice) => ({ text: plainChoice(choice) })),
     {
       id: envPickerListId(tab.id),
-      selected: activeIdx,
+      selected: activeEnvironmentIndex(environments, envState.activeName),
       bordered: true,
       hasFocus: true,
       onSelect: (selectedIdx) => callbacks.onEnvironmentChange(selectedIdx),
       onActivate: (selectedIdx) => callbacks.onEnvironmentChange(selectedIdx),
-      size: width,
+      size: envPickerWidthPx(ctx, choices),
     },
   );
+  const spacer = TextDisplay([], { size: "1fr" });
+  return Row([spacer, list], { size: envPickerListHeightPx(ctx, choices.length) });
 }
 
 /**
@@ -387,7 +436,7 @@ export function renderRequestBar(
     size: fixedItemWidthPx(ctx, "Send"),
   });
 
-  const envPicker = renderEnvironmentPicker(tab, environments, envState, ctx, callbacks);
+  const envPicker = renderEnvironmentButton(tab, environments, envState, ctx, callbacks);
 
   const bar = Row([methodForm, urlForm, sendButton, envPicker], { size: "content" });
 

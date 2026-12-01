@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { boot } from "./harness.ts";
 import type { Harness } from "./harness.ts";
 import type { RenderCtx } from "@quadraui/node";
@@ -341,11 +343,12 @@ test("the environment picker opens a list on click, and choosing an entry both s
     assert.equal(h.find({ id: envPickerButtonId(PING_TAB_ID) }).get("label"), "No Environment ▾");
     assert.equal(h.exists({ id: envPickerListId(PING_TAB_ID) }), false);
 
-    // Opening the picker replaces the button with a real list of every choice.
+    // Opening the picker drops a real list of every choice down below the
+    // button, which stays in the bar.
     h.find({ id: envPickerButtonId(PING_TAB_ID) }).click();
     const list = h.find({ id: envPickerListId(PING_TAB_ID) });
     assert.deepEqual(list.rowTexts, ["No Environment", "Local", "Prod"]);
-    assert.equal(h.exists({ id: envPickerButtonId(PING_TAB_ID) }), false);
+    assert.equal(h.find({ id: envPickerButtonId(PING_TAB_ID) }).get("label"), "No Environment ▾");
 
     // Choosing "Local" (which defines `host`) both selects it, closes the
     // list back to the button, and clears the warning.
@@ -354,6 +357,140 @@ test("the environment picker opens a list on click, and choosing an entry both s
     assert.equal(h.find({ id: envPickerButtonId(PING_TAB_ID) }).get("label"), "Local ▾");
     assert.equal(h.exists({ id: envPickerListId(PING_TAB_ID) }), false);
     assert.equal(h.contains("not defined"), false);
+  } finally {
+    h.close();
+  }
+});
+
+/** Starts a local `http.createServer` on an OS-assigned port -- no network access, per CLAUDE.md's own testing rule. */
+function startServer(handler: (req: IncomingMessage, res: ServerResponse) => void): Promise<{ baseUrl: string; close(): Promise<void> }> {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer(handler);
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        reject(new Error("expected a port"));
+        return;
+      }
+      resolve({
+        baseUrl: `http://127.0.0.1:${address.port}`,
+        close: () => new Promise((closeResolve) => server.close(() => closeResolve())),
+      });
+    });
+  });
+}
+
+/** Polls (re-rendering each time) until `predicate` is true -- Send's own fetch settles on a real socket, off this synchronous call stack. */
+async function waitFor(h: Harness, predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const start = Date.now();
+  for (;;) {
+    h.refresh();
+    if (predicate()) {
+      return;
+    }
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`timed out waiting for condition; last screen:\n${h.screen()}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+/** A one-request fixture collection over `environments` -- its request opens as `tab:0`. */
+function collectionWithEnvironments(url: string, environments: Environment[]): Collection {
+  return {
+    name: "fixture",
+    items: [{ kind: "request", name: "local request", seq: 1, method: "GET", url, params: [], headers: [], body: { mode: "none" } }],
+    environments,
+  };
+}
+
+/** The status bar's own line -- the one carrying its `Env:` segment. */
+function statusLine(h: Harness): string {
+  return h.screenLines().find((line) => line.includes("Env: ")) ?? "";
+}
+
+test("choosing the second of two environments applies it: bar, status bar, warning and Send all follow", async () => {
+  const received: string[] = [];
+  const server = await startServer((req, res) => {
+    received.push(req.url ?? "");
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end("pong");
+  });
+  const collection = collectionWithEnvironments("{{host}}/{{path}}", [
+    { name: "First", variables: [{ name: "host", value: "http://first.invalid", enabled: true }] },
+    {
+      name: "Second",
+      variables: [
+        { name: "host", value: server.baseUrl, enabled: true },
+        { name: "path", value: "ping", enabled: true },
+      ],
+    },
+  ]);
+  const h = await bootWide({ collection, height: 30 });
+  try {
+    h.clickText("local request");
+    assert.ok(h.contains("`host`, `path` are not defined: choose an environment"));
+    assert.ok(statusLine(h).includes("Env: No Environment"));
+
+    // Open the picker and click the second environment where it painted --
+    // a real hit-tested click, not a synthetic row event.
+    h.find({ id: envPickerButtonId("tab:0") }).click();
+    h.clickText("Second");
+
+    assert.equal(h.exists({ id: envPickerListId("tab:0") }), false);
+    assert.equal(h.find({ id: envPickerButtonId("tab:0") }).get("label"), "Second ▾");
+    assert.ok(statusLine(h).includes("Env: Second"), statusLine(h));
+    assert.equal(h.contains("not defined"), false);
+
+    h.find({ id: sendButtonId("tab:0") }).click();
+    await waitFor(h, () => h.contains("200 OK"));
+    assert.deepEqual(received, ["/ping"]);
+    assert.equal(h.contains("not defined"), false);
+
+    // Re-opening the picker still lists, and paints, every choice.
+    h.find({ id: envPickerButtonId("tab:0") }).click();
+    assert.deepEqual(h.find({ id: envPickerListId("tab:0") }).rowTexts, ["No Environment", "First", "Second"]);
+    for (const choice of ["No Environment", "First", "Second"]) {
+      assert.ok(h.locateAll(choice).length > 0, `${choice} is not on screen:\n${h.screen()}`);
+    }
+  } finally {
+    h.close();
+    await server.close();
+  }
+});
+
+test("the open picker paints every environment, not just the first rows, and the last one is clickable", async () => {
+  const names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"];
+  const collection = collectionWithEnvironments("{{host}}/ping", names.map((name) => ({ name, variables: [{ name: "host", value: `http://${name}.test`, enabled: true }] })));
+  const h = await bootWide({ collection, height: 30 });
+  try {
+    h.clickText("local request");
+    h.find({ id: envPickerButtonId("tab:0") }).click();
+    for (const choice of ["No Environment", ...names]) {
+      assert.ok(h.locateAll(choice).length > 0, `${choice} is not on screen:\n${h.screen()}`);
+    }
+
+    h.clickText("Foxtrot");
+
+    assert.equal(h.find({ id: envPickerButtonId("tab:0") }).get("label"), "Foxtrot ▾");
+    assert.ok(statusLine(h).includes("Env: Foxtrot"), statusLine(h));
+  } finally {
+    h.close();
+  }
+});
+
+test("clicking the picker's button again closes its list without changing the environment", async () => {
+  const h = await bootWide();
+  try {
+    h.clickText("ping");
+    h.find({ id: envPickerButtonId(PING_TAB_ID) }).click();
+    assert.ok(h.exists({ id: envPickerListId(PING_TAB_ID) }));
+
+    h.find({ id: envPickerButtonId(PING_TAB_ID) }).click();
+
+    assert.equal(h.exists({ id: envPickerListId(PING_TAB_ID) }), false);
+    assert.equal(h.find({ id: envPickerButtonId(PING_TAB_ID) }).get("label"), "No Environment ▾");
   } finally {
     h.close();
   }
