@@ -16,7 +16,7 @@
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
-    "@quadraui/node": "^0.13.1",
+    "@quadraui/node": "^0.14.0",
     "@usebruno/lang": "^0.42.0"
   },
   "devDependencies": {
