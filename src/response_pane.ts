@@ -298,7 +298,7 @@ function subTabTitle(kind: ResponseSubTabKind, state: TabResponseState): string 
 /** Builds the response pane's own content for one open tab, from its {@link TabResponseState}. */
 export function renderResponsePane(tabId: string, state: TabResponseState, callbacks: ResponsePaneCallbacks): Node {
   if (state.status === "idle") {
-    return Text("Send a request to see its response here.", { id: idleTextId(tabId) });
+    return Column([Text("Send a request to see its response here.", { id: idleTextId(tabId), size: "1fr" })], { padding: 12 });
   }
   if (state.status === "sending") {
     return Column([
@@ -319,7 +319,7 @@ export function renderResponsePane(tabId: string, state: TabResponseState, callb
   const result = state.result;
   if (result === null) {
     // Unreachable in practice (every `"success"` state is set alongside a `result`), but keeps this exhaustive without a non-null assertion.
-    return Text("Send a request to see its response here.", { id: idleTextId(tabId) });
+    return Column([Text("Send a request to see its response here.", { id: idleTextId(tabId), size: "1fr" })], { padding: 12 });
   }
 
   const badge = TextDisplay([statusLine(result)], { id: statusBadgeId(tabId), size: "content" });
@@ -346,5 +346,5 @@ export function renderResponsePane(tabId: string, state: TabResponseState, callb
     },
   });
 
-  return Column([badge, subTabs]);
+  return Column([badge, subTabs], { padding: { x: 12, y: 8 }, gap: 8 });
 }

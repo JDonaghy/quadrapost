@@ -257,5 +257,5 @@ export function renderKvTable(rows: readonly KeyValuePair[], options: KvTableOpt
   if (options.title === undefined) {
     return table;
   }
-  return Column([Text(options.title, { size: "content" }), table], { size: "1fr" });
+  return Column([Text(options.title, { size: "content" }), table], { size: "1fr", padding: 12, gap: 8 });
 }

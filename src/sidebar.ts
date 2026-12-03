@@ -399,5 +399,5 @@ export function renderSidebar(options: SidebarViewOptions): Node {
     { id: SIDEBAR_FILTER_FORM_ID, size: "content" },
   );
 
-  return Column([filterForm, tree]);
+  return Column([Column([filterForm], { size: "content", padding: { x: 8, y: 0 } }), tree], { padding: { x: 0, y: 8 }, gap: 6 });
 }

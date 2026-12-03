@@ -17,9 +17,8 @@
  * a verified match to Bruno's own default, unavailable to check from this
  * checkout) and stacked (`"vertical"`) -- through a small button {@link
  * renderOrientationToggle} builds on its own. `src/app.ts` stacks that
- * button above the request bar (not between the bar and `renderMainSplit`'s
- * own `Split`), so the request pane's sub-tabs still land on the row
- * directly below the bar. `LayoutState.responseOrientation` is one value
+ * button at the top of the response pane, right-aligned, as Bruno does, so
+ * the request pane's sub-tabs still sit directly below the request bar. `LayoutState.responseOrientation` is one value
  * shared by every open tab (treated here as a single app-wide preference,
  * not a per-tab one, the simpler of the two readings of "toggles between
  * horizontal and vertical" this issue could mean), held in `src/state.ts`'s
@@ -33,7 +32,7 @@
  * by this id alone, and giving each orientation its own remembered ratio
  * per tab would need a second id per tab this module doesn't track.
  */
-import { Button, Row, Split } from "@quadraui/node/app";
+import { Button, Column, Row, Split, TextDisplay } from "@quadraui/node/app";
 import type { Node } from "@quadraui/node/app";
 
 /** The sidebar | main split's own stable id -- built once, never per-tab. */
@@ -79,10 +78,10 @@ export interface MainSplitCallbacks {
 }
 
 /**
- * The request | response orientation toggle button on its own, for
- * `src/app.ts` to stack above the request bar -- see this module's own doc
- * for why it sits there rather than between the bar and {@link
- * renderMainSplit}'s own `Split`.
+ * The request | response orientation toggle button, right-aligned in its
+ * own row, for `src/app.ts` to stack at the top of the response pane --
+ * where Bruno keeps its own layout toggle. A `1fr` spacer ahead of the
+ * button pushes it to the row's right edge.
  *
  * Wrapped in a `Row`, not returned as a bare `Button`: `LayoutOptions.size`
  * sizes a child along its *parent's* main axis only (`nodes.d.ts`'s own
@@ -91,7 +90,7 @@ export interface MainSplitCallbacks {
  * ever bounded its height, never its width, leaving the engine's own
  * cross-axis stretch to size (and hit-test, and paint its background
  * across) the button's width to the full `Column`, the small toggle
- * reading as a full-width banner this issue reported. Nesting it one level
+ * reading as a full-width banner. Nesting it one level
  * inside a `Row` -- whose main axis is horizontal -- makes that same
  * `size: "content"` bound the button's width instead, to no wider than its
  * own label; the `Row`'s own width in the enclosing `Column` is itself
@@ -101,13 +100,14 @@ export interface MainSplitCallbacks {
 export function renderOrientationToggle(tabId: string, orientation: ResponseOrientation, callbacks: MainSplitCallbacks): Node {
   return Row(
     [
+      TextDisplay([], { size: "1fr" }),
       Button(orientationToggleLabel(orientation), {
         id: orientationToggleButtonId(tabId),
         onClick: callbacks.onToggleOrientation,
         size: "content",
       }),
     ],
-    { size: "content" },
+    { size: "content", padding: { x: 12, y: 4 } },
   );
 }
 
@@ -117,7 +117,7 @@ export function renderOrientationToggle(tabId: string, orientation: ResponseOrie
  * orientation itself is shared -- see this module's own doc).
  */
 export function renderMainSplit(tabId: string, requestSide: Node, responseSide: Node, orientation: ResponseOrientation): Node {
-  return Split(requestSide, responseSide, {
+  return Split(Column([requestSide], { padding: { x: 8, y: 0 } }), responseSide, {
     id: responseSplitId(tabId),
     orientation,
     ratio: defaultRatio(orientation),
