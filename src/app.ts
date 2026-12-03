@@ -338,18 +338,15 @@ export function createApp(options: CreateAppOptions): App {
         // response panes) rather than squeezed into roughly half of it, so
         // the URL field keeps real room even once the method dropdown, Send
         // button and environment picker each claim their own fixed width.
-        // The orientation toggle sits above the bar, not between it and the
-        // request pane's sub-tabs, so those sub-tabs still land directly
-        // under the bar -- except while the environment picker is open,
-        // when its list drops down between the two.
+        // The orientation toggle heads the response pane, right-aligned, the
+        // way Bruno puts its own layout toggle in the response pane's header.
         const orientationToggle = renderOrientationToggle(tab.id, state.layout.responseOrientation, {
           onToggleOrientation: () => toggleResponseOrientation(state.layout),
         });
         return Column([
-          orientationToggle,
           requestBar,
           ...(envPickerList === null ? [] : [envPickerList]),
-          renderMainSplit(tab.id, requestPane, responsePane, state.layout.responseOrientation),
+          renderMainSplit(tab.id, requestPane, Column([orientationToggle, responsePane]), state.layout.responseOrientation),
         ]);
       },
     });
@@ -473,6 +470,8 @@ export function createApp(options: CreateAppOptions): App {
   } else {
     appInstance = new App({ view, onEvent, quitKeys: false });
   }
+  // Rounded controls, closer to Bruno than quadraui's VS Code-style defaults.
+  appInstance.qui.setStyle({ button_radius: 5, corner_radius: 6 });
   const tracePath = options.eventTracePath ?? process.env.QUADRAPOST_TRACE_EVENTS;
   if (tracePath !== undefined && tracePath !== "") {
     traceWireEvents(appInstance, tracePath);

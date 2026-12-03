@@ -340,7 +340,7 @@ function envPickerWidthPx(ctx: RenderCtx, choices: readonly string[]): number {
  * (unlike `Tree`/`List`/`Table`'s `onContextMenu(idx, position)`) carries no
  * position at all, nor does `RenderCtx` expose a widget's painted rect. So
  * the list pushes the request pane down while open instead of overlaying
- * it. Reported upstream.
+ * it. A real floating dropdown is quadraui#3223.
  *
  * Not inside {@link renderRequestBar}'s own `"content"`-sized `Column`
  * (nor its `Row`): see {@link envPickerListHeightPx} for the measuring gap
@@ -438,7 +438,7 @@ export function renderRequestBar(
 
   const envPicker = renderEnvironmentButton(tab, environments, envState, ctx, callbacks);
 
-  const bar = Row([methodForm, urlForm, sendButton, envPicker], { size: "content" });
+  const bar = Row([methodForm, urlForm, sendButton, envPicker], { size: "content", gap: 8 });
 
   const children: Node[] = [bar];
   const warning = unresolvedVariablesMessage(unresolvedVariableNames(tab.url, environments, envState.activeName));
@@ -458,5 +458,5 @@ export function renderRequestBar(
   // plus the warning line when shown) keeps that `Split` free to take
   // every row below it, instead of the two splitting the pane's height
   // equally between them.
-  return Column(children, { size: "content" });
+  return Column(children, { size: "content", padding: { x: 8, y: 4 }, gap: 4 });
 }
